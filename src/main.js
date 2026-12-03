@@ -1,0 +1,987 @@
+import './styles/main.css';
+import { normalizeUrlInput } from '../shared/extractor.js';
+import { buildHomePage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+import { parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
+import { platformBridge } from './platform/bridge.js';
+import { NaviTTSEngine, SPEECH_SPEEDS } from './engines/tts.js';
+import { NaviVoiceEngine } from './engines/voice.js';
+import { createInitialStore, createTab, getActiveTab } from './state/store.js';
+import {
+  escapeHtml,
+  mountBrowserShell,
+  renderAiDrawer,
+  renderMobileDock,
+  renderModal,
+  renderReader,
+  renderTabStrip,
+  renderToolbar,
+} from './ui/renderers.js';
+
+const state = createInitialStore();
+let webviewEl = null;
+let webviewPreloadPath = '';
+let lastWebviewUrl = '';
+
+const tts = new NaviTTSEngine({
+  onStateChange: (status, idx) => {
+    state.speechStatus = status;
+    const tab = getActiveTab(state);
+    const total = tab.page?.speakableBlocks?.length || 0;
+    if (status === 'speaking') {
+      state.statusText = `Speaking paragraph ${idx + 1} of ${total} • Press Space to pause`;
+    } else if (status === 'paused') {
+      state.statusText = `Speech paused at paragraph ${idx + 1} of ${total} • Press Space to resume`;
+    } else {
+      state.statusText = `Ready • ${total} speakable blocks • Press Space to read page`;
+    }
+    renderToolbar(state);
+    renderReader(state);
+    renderMobileDock(state);
+  },
+  onParagraphChange: (idx, block) => {
+    const tab = getActiveTab(state);
+    tab.activeParagraphIndex = idx;
+    const el = document.getElementById(block.id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (webviewEl && (state.viewMode === 'live' || state.viewMode === 'split')) {
+      try {
+        webviewEl.send('navi:highlight-block', block.id);
+      } catch {
+        // ignore if webview not ready
+      }
+    }
+  },
+  onComplete: () => {
+    state.statusText = 'Finished reading page • Press Space to read again';
+    renderToolbar(state);
+  },
+});
+
+const voice = new NaviVoiceEngine({
+  onListeningChange: (listening) => {
+    state.isListening = listening;
+    state.statusText = listening
+      ? 'Listening for voice command (try "Read page", "Next heading", or "Go to wikipedia.org")'
+      : 'Microphone muted • Press M or select Speak command';
+    renderToolbar(state);
+    renderMobileDock(state);
+  },
+  onResult: (transcript) => {
+    handleVoiceTranscript(transcript);
+  },
+  onError: (message) => {
+    state.statusText = message;
+    renderToolbar(state);
+    renderMobileDock(state);
+    // Automatically open the accessible typed voice bar if speech API is unavailable/offline
+    if (/unavailable|offline|No microphone/i.test(message)) {
+      state.activeModal = 'voice';
+      renderModal(state, tts.getVoices());
+    }
+  },
+});
+
+function applyThemeAndRootClasses() {
+  const html = document.documentElement;
+  if (state.settings.theme === 'dark') {
+    html.classList.add('dark');
+  } else {
+    html.classList.remove('dark');
+  }
+  syncWebviewA11y();
+}
+
+function syncWebviewA11y() {
+  if (!webviewEl) return;
+  try {
+    webviewEl.send('navi:apply-a11y-styles', {
+      highContrast: state.settings.highContrastLive,
+      theme: state.settings.theme,
+      dyslexiaSpacing: state.settings.dyslexiaSpacing,
+    });
+  } catch {
+    // webview may still be loading
+  }
+}
+
+function syncTtsToActiveTab() {
+  const tab = getActiveTab(state);
+  const blocks = tab.page?.speakableBlocks || [];
+  tts.setRate(state.settings.speechRate);
+  tts.setVoice(state.settings.voiceURI);
+  tts.loadBlocks(blocks, tab.activeParagraphIndex || 0);
+}
+
+function renderAll() {
+  applyThemeAndRootClasses();
+  renderTabStrip(state);
+  renderToolbar(state);
+  renderLiveWebviewSection();
+  renderReader(state);
+  renderAiDrawer(state);
+  renderMobileDock(state);
+  renderModal(state, tts.getVoices());
+}
+
+function persistState() {
+  platformBridge.saveState({
+    settings: state.settings,
+    bookmarks: state.bookmarks,
+    historyEntries: state.historyEntries.slice(0, 60),
+  });
+}
+
+function ensureElectronWebview(container) {
+  if (webviewEl && container.contains(webviewEl)) return webviewEl;
+
+  container.innerHTML = '';
+  const wv = document.createElement('webview');
+  wv.id = 'navi-chromium-webview';
+  wv.className = 'w-full h-full';
+  wv.setAttribute('partition', 'persist:navi-browser');
+  if (webviewPreloadPath) {
+    wv.setAttribute('preload', webviewPreloadPath);
+  }
+  wv.setAttribute('allowpopups', 'false');
+
+  wv.addEventListener('did-finish-load', () => {
+    syncWebviewA11y();
+    try {
+      wv.send('navi:extract-live-dom');
+    } catch {
+      // ignore
+    }
+  });
+
+  wv.addEventListener('did-navigate', (e) => {
+    const tab = getActiveTab(state);
+    if (e.url && e.url !== 'about:blank' && tab.url !== e.url) {
+      tab.url = e.url;
+      lastWebviewUrl = e.url;
+      if (tab.history[tab.historyIndex] !== e.url) {
+        tab.history = tab.history.slice(0, tab.historyIndex + 1);
+        tab.history.push(e.url);
+        tab.historyIndex = tab.history.length - 1;
+      }
+      renderToolbar(state);
+    }
+  });
+
+  wv.addEventListener('page-title-updated', (e) => {
+    const tab = getActiveTab(state);
+    if (e.title) {
+      tab.title = e.title;
+      renderTabStrip(state);
+    }
+  });
+
+  wv.addEventListener('ipc-message', (event) => {
+    if (event.channel === 'navi:dom-extracted' && event.args?.[0]) {
+      const extracted = event.args[0];
+      const tab = getActiveTab(state);
+      if (extracted.blocks?.length > 0 && tab.url === extracted.url) {
+        tab.page = extracted;
+        tab.title = extracted.title || tab.title;
+        tab.summaryBullets = summarizePage(extracted);
+        syncTtsToActiveTab();
+        renderTabStrip(state);
+        renderReader(state);
+        renderAiDrawer(state);
+      }
+    }
+  });
+
+  container.appendChild(wv);
+  webviewEl = wv;
+  return wv;
+}
+
+function renderLiveWebviewSection() {
+  const section = document.getElementById('live-webview-section');
+  const banner = document.getElementById('live-webview-banner');
+  const container = document.getElementById('live-webview-container');
+  if (!section || !banner || !container) return;
+
+  const showLive = state.viewMode === 'live' || state.viewMode === 'split';
+  section.classList.toggle('hidden', !showLive);
+  section.classList.toggle('flex', showLive);
+  if (!showLive) return;
+
+  const tab = getActiveTab(state);
+  const isInternal = tab.url.startsWith('navi://');
+
+  banner.innerHTML = `
+    <div class="flex items-center gap-gutter-sm">
+      <span class="material-symbols-outlined text-light-secondary dark:text-dark-secondary text-title-md" aria-hidden="true">web</span>
+      <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+        ${platformBridge.isDesktopElectron ? 'Live Chromium Engine' : 'Live Web Preview'} • ${escapeHtml(tab.title)}
+      </span>
+    </div>
+    <div class="flex items-center gap-gutter-xs">
+      <button type="button" data-action="extract-from-live" class="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm">
+        Sync AI & Speech
+      </button>
+      <button type="button" data-action="set-view-mode" data-mode="reader" class="px-gutter-sm py-1 rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
+        Reader View
+      </button>
+    </div>
+  `;
+
+  if (isInternal) {
+    lastWebviewUrl = '';
+    webviewEl = null;
+    container.innerHTML = `
+      <div class="w-full h-full flex flex-col items-center justify-center p-gutter-lg text-center gap-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface">
+        <span class="material-symbols-outlined text-display-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">article</span>
+        <p class="font-body text-body-lg max-w-md">
+          <strong>${escapeHtml(tab.title)}</strong> is a built-in Navi accessible page. Enter any external URL (like <code>en.wikipedia.org</code>) to browse the live web here, or switch to Reader View.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  if (platformBridge.isDesktopElectron) {
+    const wv = ensureElectronWebview(container);
+    if (lastWebviewUrl !== tab.url) {
+      lastWebviewUrl = tab.url;
+      wv.src = tab.url;
+    }
+  } else {
+    webviewEl = null;
+    container.innerHTML = `
+      <div class="w-full h-full flex flex-col">
+        <div class="px-gutter-md py-gutter-xs bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm flex items-center justify-between gap-gutter-sm">
+          <span>Mobile/Web note: Some sites block embedded frames. Use Reader View for 100% accessible access or open externally.</span>
+          <a href="${escapeHtml(tab.url)}" target="_blank" rel="noopener noreferrer" class="underline font-semibold shrink-0">Open in new tab</a>
+        </div>
+        <iframe src="${escapeHtml(tab.url)}" title="${escapeHtml(tab.title)}" class="w-full flex-1 border-0 bg-white" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+      </div>
+    `;
+  }
+}
+
+async function navigateTo(rawInput, { pushHistory = true } = {}) {
+  const tab = getActiveTab(state);
+  const parsed = normalizeUrlInput(rawInput);
+
+  tts.stop(false);
+  state.speechStatus = 'idle';
+  tab.error = null;
+
+  if (parsed.type === 'internal') {
+    const page = parsed.url === 'navi://welcome' ? buildWelcomePage() : buildHomePage();
+    tab.url = page.url;
+    tab.title = page.title;
+    tab.page = page;
+    tab.activeParagraphIndex = page.url === 'navi://welcome' ? 1 : 0;
+    tab.summaryBullets = summarizePage(page);
+    if (pushHistory && tab.history[tab.historyIndex] !== page.url) {
+      tab.history = tab.history.slice(0, tab.historyIndex + 1);
+      tab.history.push(page.url);
+      tab.historyIndex = tab.history.length - 1;
+    }
+    syncTtsToActiveTab();
+    state.statusText = `Opened ${page.title}`;
+    renderAll();
+    return;
+  }
+
+  if (parsed.type === 'search') {
+    tab.loading = true;
+    tab.url = `navi://search?q=${encodeURIComponent(parsed.query)}`;
+    tab.title = `Search: ${parsed.query}`;
+    state.statusText = `Searching web for "${parsed.query}"...`;
+    renderAll();
+
+    const searchRes = await platformBridge.searchWeb(parsed.query);
+    tab.loading = false;
+    const page = buildSearchResultsPage(parsed.query, searchRes.results || []);
+    tab.page = page;
+    tab.activeParagraphIndex = 0;
+    tab.summaryBullets = summarizePage(page);
+    if (pushHistory) {
+      tab.history = tab.history.slice(0, tab.historyIndex + 1);
+      tab.history.push(tab.url);
+      tab.historyIndex = tab.history.length - 1;
+    }
+    syncTtsToActiveTab();
+    state.statusText = `Found ${page.searchResults.length} results for ${parsed.query}`;
+    renderAll();
+    return;
+  }
+
+  // External HTTP(S) URL
+  const targetUrl = parsed.url;
+  tab.loading = true;
+  tab.url = targetUrl;
+  tab.title = targetUrl.replace(/^https?:\/\//i, '').split('/')[0];
+  state.statusText = `Loading ${tab.title}...`;
+  if (pushHistory && tab.history[tab.historyIndex] !== targetUrl) {
+    tab.history = tab.history.slice(0, tab.historyIndex + 1);
+    tab.history.push(targetUrl);
+    tab.historyIndex = tab.history.length - 1;
+  }
+  renderAll();
+
+  const res = await platformBridge.fetchPage(targetUrl);
+  tab.loading = false;
+
+  if (!res.ok || !res.page) {
+    tab.error = res.error || `Could not load ${targetUrl}.`;
+    state.statusText = `Error loading ${targetUrl}. Try Live Web View or check address.`;
+    renderAll();
+    return;
+  }
+
+  tab.page = res.page;
+  tab.url = res.page.url || targetUrl;
+  tab.title = res.page.title || tab.title;
+  tab.activeParagraphIndex = 0;
+  tab.summaryBullets = summarizePage(res.page);
+  tab.qaMessages = [];
+
+  state.historyEntries.unshift({
+    title: tab.title,
+    url: tab.url,
+    visitedAt: new Date().toISOString(),
+  });
+  state.historyEntries = state.historyEntries.slice(0, 60);
+  persistState();
+
+  syncTtsToActiveTab();
+  state.statusText = `Loaded ${tab.title} • ${res.page.headings?.length || 0} headings`;
+  renderAll();
+
+  if (state.settings.autoReadOnLoad && res.page.speakableBlocks?.length > 0) {
+    tts.play(0);
+  }
+}
+
+function jumpHeading(direction = 1) {
+  const tab = getActiveTab(state);
+  const headings = tab.page?.headings || [];
+  if (headings.length === 0) {
+    state.statusText = 'No headings found on this page.';
+    renderToolbar(state);
+    return;
+  }
+
+  const blocks = tab.page.blocks || [];
+  const speakable = tab.page.speakableBlocks || [];
+  const currentSpeakBlock = speakable[tab.activeParagraphIndex];
+  const currentBlockIdx = currentSpeakBlock ? blocks.indexOf(currentSpeakBlock) : -1;
+
+  let chosen = null;
+  if (direction > 0) {
+    chosen = headings.find((h) => h.blockIndex > currentBlockIdx) || headings[0];
+  } else {
+    const prevList = headings.filter((h) => h.blockIndex < currentBlockIdx);
+    chosen = prevList.length > 0 ? prevList[prevList.length - 1] : headings[headings.length - 1];
+  }
+
+  const headingEl = document.getElementById(chosen.id);
+  if (headingEl) {
+    headingEl.focus();
+    headingEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // Find first speakable paragraph after this heading
+  const nextSpeakable = blocks.slice(chosen.blockIndex + 1).find((b) => speakable.includes(b));
+  if (nextSpeakable) {
+    tab.activeParagraphIndex = speakable.indexOf(nextSpeakable);
+    tts.loadBlocks(speakable, tab.activeParagraphIndex);
+  }
+
+  state.statusText = `Heading: ${chosen.text}`;
+  renderToolbar(state);
+  renderReader(state);
+  tts.speakOneShot(chosen.text);
+}
+
+async function handleAiAction(mode, customQuestion = '') {
+  const tab = getActiveTab(state);
+  const page = tab.page;
+  const activePara = page?.speakableBlocks?.[tab.activeParagraphIndex]?.text || '';
+
+  const labelMap = {
+    explain: 'Explain this page simply',
+    headings: 'List headings on this page',
+    terms: 'What are the key terms?',
+    images: 'Describe images on this page',
+    summary: 'Summarize this page',
+  };
+
+  const userQuestion = customQuestion || labelMap[mode] || 'Summarize this page';
+  tab.qaMessages.push({ role: 'user', text: userQuestion });
+  state.aiDrawerOpen = true;
+  state.statusText = 'Navi AI is analyzing the page...';
+  renderAiDrawer(state);
+  renderToolbar(state);
+
+  let reply;
+  if (mode === 'headings' || mode === 'images') {
+    reply = await platformBridge.askAI({
+      page,
+      question: userQuestion,
+      mode: 'qa',
+      settings: { ...state.settings, aiProvider: 'local' },
+    });
+  } else {
+    reply = await platformBridge.askAI({
+      page,
+      question: userQuestion,
+      mode: customQuestion ? 'qa' : mode,
+      settings: state.settings,
+      activeParagraphText: activePara,
+    });
+  }
+
+  tab.qaMessages.push({ role: 'ai', text: reply.answer, citation: reply.citation });
+  state.statusText = `Navi AI: ${reply.answer.slice(0, 75)}${reply.answer.length > 75 ? '...' : ''}`;
+  renderAiDrawer(state);
+  renderToolbar(state);
+
+  const thread = document.getElementById('qa-thread');
+  if (thread) thread.scrollTop = thread.scrollHeight;
+
+  if (state.settings.speakAiReplies) {
+    tts.speakOneShot(reply.answer);
+  }
+}
+
+async function handleVoiceTranscript(transcript) {
+  const cmd = parseVoiceCommand(transcript);
+  state.statusText = `Heard "${transcript}"`;
+
+  switch (cmd.intent) {
+    case 'navigate':
+      await navigateTo(cmd.target);
+      break;
+    case 'back':
+      triggerHistory(-1);
+      break;
+    case 'forward':
+      triggerHistory(1);
+      break;
+    case 'reload':
+      navigateTo(getActiveTab(state).url, { pushHistory: false });
+      break;
+    case 'new_tab':
+      openNewTab();
+      break;
+    case 'close_tab':
+      closeTab(state.activeTabId);
+      break;
+    case 'next_tab': {
+      const idx = state.tabs.findIndex((t) => t.id === state.activeTabId);
+      switchTab(state.tabs[(idx + 1) % state.tabs.length].id);
+      break;
+    }
+    case 'switch_tab':
+      if (state.tabs[cmd.index]) switchTab(state.tabs[cmd.index].id);
+      break;
+    case 'speech_play':
+      tts.play();
+      break;
+    case 'speech_pause':
+      tts.pause();
+      break;
+    case 'speech_stop':
+      tts.stop();
+      break;
+    case 'speech_faster':
+      stepSpeechSpeed(1);
+      break;
+    case 'speech_slower':
+      stepSpeechSpeed(-1);
+      break;
+    case 'next_paragraph':
+      jumpParagraph(1);
+      break;
+    case 'prev_paragraph':
+      jumpParagraph(-1);
+      break;
+    case 'next_heading':
+      jumpHeading(1);
+      break;
+    case 'prev_heading':
+      jumpHeading(-1);
+      break;
+    case 'ai_summarize':
+      await handleAiAction('summary');
+      break;
+    case 'ai_explain':
+      await handleAiAction('explain');
+      break;
+    case 'ai_headings':
+      await handleAiAction('headings');
+      break;
+    case 'ai_terms':
+      await handleAiAction('terms');
+      break;
+    case 'describe_images':
+      await handleAiAction('images');
+      break;
+    case 'ai_ask':
+      await handleAiAction('qa', cmd.question);
+      break;
+    case 'theme_dark':
+      state.settings.theme = 'dark';
+      persistState();
+      renderAll();
+      break;
+    case 'theme_light':
+      state.settings.theme = 'light';
+      persistState();
+      renderAll();
+      break;
+    case 'view_reader':
+      state.viewMode = 'reader';
+      renderAll();
+      break;
+    case 'view_live':
+      state.viewMode = 'live';
+      renderAll();
+      break;
+    case 'view_split':
+      state.viewMode = 'split';
+      renderAll();
+      break;
+    case 'zoom_in':
+      stepZoom(1);
+      break;
+    case 'zoom_out':
+      stepZoom(-1);
+      break;
+    case 'bookmark_add':
+      toggleBookmark();
+      break;
+    case 'open_settings':
+      state.activeModal = 'settings';
+      renderModal(state, tts.getVoices());
+      break;
+    default:
+      state.statusText = `Command not recognized: "${transcript}". Try "Read page", "Next heading", or "Go to wikipedia.org".`;
+      renderToolbar(state);
+      tts.speakOneShot(state.statusText);
+  }
+}
+
+function triggerHistory(delta) {
+  const tab = getActiveTab(state);
+  const nextIdx = tab.historyIndex + delta;
+  if (nextIdx < 0 || nextIdx >= tab.history.length) return;
+  tab.historyIndex = nextIdx;
+  navigateTo(tab.history[nextIdx], { pushHistory: false });
+}
+
+function openNewTab(url = 'navi://home') {
+  tts.stop(false);
+  const newTab = createTab(url);
+  state.tabs.push(newTab);
+  state.activeTabId = newTab.id;
+  state.activeModal = null;
+  lastWebviewUrl = '';
+  syncTtsToActiveTab();
+  state.statusText = `Opened new tab (${state.tabs.length} open)`;
+  renderAll();
+  const urlInput = document.getElementById('url-input');
+  if (urlInput) {
+    urlInput.focus();
+    urlInput.select();
+  }
+}
+
+function switchTab(tabId) {
+  if (!state.tabs.some((t) => t.id === tabId)) return;
+  tts.stop(false);
+  state.speechStatus = 'idle';
+  state.activeTabId = tabId;
+  state.activeModal = null;
+  lastWebviewUrl = '';
+  syncTtsToActiveTab();
+  const tab = getActiveTab(state);
+  state.statusText = `Switched to tab: ${tab.title}`;
+  renderAll();
+}
+
+function closeTab(tabId) {
+  if (state.tabs.length <= 1) return;
+  const idx = state.tabs.findIndex((t) => t.id === tabId);
+  if (idx === -1) return;
+  state.tabs.splice(idx, 1);
+  if (state.activeTabId === tabId) {
+    const nextTab = state.tabs[Math.min(idx, state.tabs.length - 1)];
+    state.activeTabId = nextTab.id;
+    lastWebviewUrl = '';
+    syncTtsToActiveTab();
+  }
+  renderAll();
+}
+
+function stepSpeechSpeed(delta) {
+  const idx = SPEECH_SPEEDS.indexOf(state.settings.speechRate);
+  const nextIdx = idx === -1 ? 2 : (idx + delta + SPEECH_SPEEDS.length) % SPEECH_SPEEDS.length;
+  state.settings.speechRate = SPEECH_SPEEDS[nextIdx];
+  tts.setRate(state.settings.speechRate);
+  state.statusText = `Speech speed set to ${state.settings.speechRate}x`;
+  persistState();
+  renderToolbar(state);
+}
+
+function jumpParagraph(delta) {
+  const tab = getActiveTab(state);
+  const total = tab.page?.speakableBlocks?.length || 0;
+  if (total === 0) return;
+  const next = Math.max(0, Math.min(total - 1, (tab.activeParagraphIndex || 0) + delta));
+  tab.activeParagraphIndex = next;
+  if (state.speechStatus === 'speaking') {
+    tts.play(next);
+  } else {
+    tts.loadBlocks(tab.page.speakableBlocks, next);
+    state.statusText = `Selected paragraph ${next + 1} of ${total}`;
+    renderToolbar(state);
+    renderReader(state);
+  }
+}
+
+function stepZoom(delta) {
+  const levels = [100, 125, 150, 175, 200];
+  const idx = levels.indexOf(state.settings.zoom);
+  const next = levels[Math.max(0, Math.min(levels.length - 1, (idx === -1 ? 0 : idx) + delta))];
+  state.settings.zoom = next;
+  state.statusText = `Text zoom set to ${next}%`;
+  persistState();
+  renderReader(state);
+  renderToolbar(state);
+}
+
+function toggleBookmark() {
+  const tab = getActiveTab(state);
+  const existingIdx = state.bookmarks.findIndex((b) => b.url === tab.url);
+  if (existingIdx >= 0) {
+    state.bookmarks.splice(existingIdx, 1);
+    state.statusText = `Removed bookmark for ${tab.title}`;
+  } else {
+    state.bookmarks.unshift({
+      title: tab.title,
+      url: tab.url,
+      addedAt: new Date().toISOString(),
+    });
+    state.statusText = `Bookmarked ${tab.title}`;
+  }
+  persistState();
+  renderToolbar(state);
+}
+
+function wireEventDelegation() {
+  const app = document.getElementById('app');
+
+  app.addEventListener('submit', (e) => {
+    if (e.target.id === 'url-form') {
+      e.preventDefault();
+      const input = document.getElementById('url-input');
+      if (input && input.value.trim()) {
+        navigateTo(input.value.trim());
+      }
+      return;
+    }
+
+    if (e.target.id === 'ai-ask-form') {
+      e.preventDefault();
+      const input = document.getElementById('ai-question-input');
+      const q = (input?.value || '').trim();
+      if (!q) return;
+      input.value = '';
+      handleAiAction('qa', q);
+      return;
+    }
+
+    if (e.target.id === 'voice-command-form') {
+      e.preventDefault();
+      const input = document.getElementById('voice-command-input');
+      const cmd = (input?.value || '').trim();
+      if (!cmd) return;
+      state.activeModal = null;
+      renderModal(state, tts.getVoices());
+      handleVoiceTranscript(cmd);
+    }
+  });
+
+  app.addEventListener('click', (e) => {
+    // Close modal if user clicked dark backdrop outside dialog
+    if (e.target.id === 'navi-modal-layer') {
+      state.activeModal = null;
+      renderModal(state, tts.getVoices());
+      return;
+    }
+
+    const actionEl = e.target.closest('[data-action]');
+    if (!actionEl) return;
+
+    const action = actionEl.dataset.action;
+    const tab = getActiveTab(state);
+
+    switch (action) {
+      case 'switch-tab':
+        switchTab(actionEl.dataset.tabId);
+        break;
+      case 'close-tab':
+        closeTab(actionEl.dataset.tabId);
+        break;
+      case 'new-tab':
+        openNewTab();
+        break;
+      case 'set-view-mode':
+        state.viewMode = actionEl.dataset.mode || 'reader';
+        state.statusText = `Switched to ${state.viewMode} view`;
+        renderAll();
+        break;
+      case 'toggle-theme':
+        state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+        state.statusText = `Theme set to ${state.settings.theme} mode`;
+        persistState();
+        renderAll();
+        break;
+      case 'go-home':
+        state.activeModal = null;
+        navigateTo('navi://home');
+        break;
+      case 'nav-back':
+        triggerHistory(-1);
+        break;
+      case 'nav-forward':
+        triggerHistory(1);
+        break;
+      case 'nav-reload':
+        navigateTo(tab.url, { pushHistory: false });
+        break;
+      case 'navigate-link':
+        state.activeModal = null;
+        if (actionEl.dataset.url) navigateTo(actionEl.dataset.url);
+        break;
+      case 'toggle-mic':
+        voice.start();
+        break;
+      case 'toggle-speech':
+        tts.toggle(tab.activeParagraphIndex);
+        break;
+      case 'stop-speech':
+        tts.stop();
+        break;
+      case 'cycle-speed':
+        stepSpeechSpeed(1);
+        break;
+      case 'next-heading':
+        jumpHeading(1);
+        break;
+      case 'toggle-ai-drawer':
+        state.aiDrawerOpen = !state.aiDrawerOpen;
+        renderAiDrawer(state);
+        renderReader(state);
+        renderToolbar(state);
+        renderMobileDock(state);
+        break;
+      case 'select-paragraph': {
+        const idx = Number(actionEl.dataset.speakIndex || 0);
+        tab.activeParagraphIndex = idx;
+        tts.play(idx);
+        break;
+      }
+      case 'speak-from-heading': {
+        const headingBlockIdx = Number(actionEl.dataset.blockIndex || 0);
+        const blocks = tab.page.blocks || [];
+        const speakable = tab.page.speakableBlocks || [];
+        const firstPara = blocks.slice(headingBlockIdx + 1).find((b) => speakable.includes(b));
+        const idx = firstPara ? speakable.indexOf(firstPara) : 0;
+        tab.activeParagraphIndex = idx;
+        tts.play(idx);
+        break;
+      }
+      case 'speak-text':
+        if (actionEl.dataset.speak) tts.speakOneShot(actionEl.dataset.speak);
+        break;
+      case 'speak-summary':
+        tts.speakOneShot((tab.summaryBullets || []).join(' '));
+        break;
+      case 'ai-quick':
+        handleAiAction(actionEl.dataset.mode);
+        break;
+      case 'toggle-bookmark':
+        toggleBookmark();
+        break;
+      case 'remove-bookmark':
+        state.bookmarks = state.bookmarks.filter((b) => b.url !== actionEl.dataset.url);
+        persistState();
+        renderModal(state, tts.getVoices());
+        renderToolbar(state);
+        break;
+      case 'open-modal':
+        state.activeModal = actionEl.dataset.modal;
+        renderModal(state, tts.getVoices());
+        break;
+      case 'close-modal':
+        state.activeModal = null;
+        renderModal(state, tts.getVoices());
+        break;
+      case 'run-voice-sample':
+        state.activeModal = null;
+        renderModal(state, tts.getVoices());
+        handleVoiceTranscript(actionEl.dataset.command);
+        break;
+      case 'extract-from-live':
+        if (webviewEl) {
+          webviewEl.send('navi:extract-live-dom');
+          state.statusText = 'Synced AI & speech with live webpage.';
+          renderToolbar(state);
+        }
+        break;
+      case 'save-settings': {
+        state.settings.theme = document.getElementById('set-theme')?.value || 'light';
+        state.settings.zoom = Number(document.getElementById('set-zoom')?.value || 100);
+        state.settings.voiceURI = document.getElementById('set-voice')?.value || '';
+        state.settings.dyslexiaSpacing = Boolean(document.getElementById('set-dyslexia')?.checked);
+        state.settings.highContrastLive = Boolean(document.getElementById('set-contrast-live')?.checked);
+        state.settings.autoReadOnLoad = Boolean(document.getElementById('set-autoread')?.checked);
+        state.settings.privacyShield = Boolean(document.getElementById('set-privacy')?.checked);
+        state.settings.aiProvider = document.getElementById('set-ai-provider')?.value || 'local';
+        state.settings.aiModel = document.getElementById('set-ai-model')?.value.trim() || '';
+        state.settings.aiApiKey = document.getElementById('set-ai-key')?.value.trim() || '';
+        state.settings.aiEndpoint = document.getElementById('set-ai-endpoint')?.value.trim() || '';
+
+        platformBridge.setPrivacyShield(state.settings.privacyShield);
+        tts.setVoice(state.settings.voiceURI);
+        state.activeModal = null;
+        state.statusText = 'Accessibility and browser preferences saved.';
+        persistState();
+        renderAll();
+        break;
+      }
+      default:
+        break;
+    }
+  });
+
+  // Global keyboard shortcuts for screen-reader & keyboard-first users
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName?.toLowerCase();
+    const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      const input = document.getElementById('url-input');
+      if (input) {
+        input.focus();
+        input.select();
+      }
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
+      e.preventDefault();
+      openNewTab();
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
+      e.preventDefault();
+      closeTab(state.activeTabId);
+      return;
+    }
+
+    if (e.altKey && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      triggerHistory(-1);
+      return;
+    }
+
+    if (e.altKey && e.key === 'ArrowRight') {
+      e.preventDefault();
+      triggerHistory(1);
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (state.activeModal) {
+        state.activeModal = null;
+        renderModal(state, tts.getVoices());
+      } else if (state.isListening) {
+        voice.stop();
+      }
+      return;
+    }
+
+    if (isTyping || state.activeModal) return;
+
+    if (e.code === 'Space' && !['button', 'a', 'summary'].includes(tag)) {
+      e.preventDefault();
+      tts.toggle(getActiveTab(state).activeParagraphIndex);
+    } else if (e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      voice.start();
+    } else if (e.key.toLowerCase() === 'h') {
+      e.preventDefault();
+      jumpHeading(e.shiftKey ? -1 : 1);
+    } else if (e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      state.aiDrawerOpen = !state.aiDrawerOpen;
+      renderAiDrawer(state);
+      renderReader(state);
+      renderToolbar(state);
+    } else if (e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+      persistState();
+      renderAll();
+    } else if (e.key === '=' || e.key === '+') {
+      e.preventDefault();
+      stepZoom(1);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      stepZoom(-1);
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    renderAiDrawer(state);
+  });
+}
+
+async function bootstrap() {
+  const root = document.getElementById('app');
+  mountBrowserShell(root);
+  wireEventDelegation();
+
+  if (platformBridge.isDesktopElectron) {
+    webviewPreloadPath = await platformBridge.getWebviewPreloadPath();
+  }
+
+  const saved = await platformBridge.loadState();
+  if (saved) {
+    if (saved.settings) state.settings = { ...state.settings, ...saved.settings };
+    if (Array.isArray(saved.bookmarks)) state.bookmarks = saved.bookmarks;
+    if (Array.isArray(saved.historyEntries)) state.historyEntries = saved.historyEntries;
+  }
+
+  platformBridge.setPrivacyShield(state.settings.privacyShield);
+  syncTtsToActiveTab();
+  renderAll();
+
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.onvoiceschanged = () => {
+      if (state.activeModal === 'settings') {
+        renderModal(state, tts.getVoices());
+      }
+    };
+  }
+
+  // Register PWA service worker for Mobile/Web Standalone mode (skip file:// in Electron)
+  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+}
+
+bootstrap();

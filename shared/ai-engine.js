@@ -1,0 +1,280 @@
+/**
+ * Local-first Accessibility AI & Voice Command NLU Engine.
+ * Works completely offline/without API keys, with optional external LLM hook.
+ */
+
+const STOP_WORDS = new Set([
+  'the', 'is', 'at', 'which', 'on', 'a', 'an', 'and', 'or', 'but', 'in', 'with',
+  'to', 'of', 'for', 'from', 'by', 'as', 'that', 'this', 'these', 'those', 'it',
+  'its', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do',
+  'does', 'did', 'can', 'could', 'will', 'would', 'should', 'may', 'might', 'what',
+  'how', 'why', 'when', 'where', 'who', 'about', 'into', 'through', 'during', 'more',
+  'most', 'some', 'such', 'than', 'too', 'very', 'just', 'not', 'only', 'also',
+]);
+
+function tokenize(text) {
+  return (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !STOP_WORDS.has(w));
+}
+
+function splitSentences(text) {
+  return (text || '')
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 25);
+}
+
+/**
+ * Extractive page summary returning 3 concise bullet points.
+ */
+export function summarizePage(page) {
+  if (!page) return ['No webpage is loaded yet.'];
+  const paras = (page.blocks || []).filter((b) => b.type === 'paragraph' || b.type === 'quote');
+  if (paras.length === 0) {
+    return [page.byline || `Loaded ${page.title}. Switch to Live Web View if this site requires interactive scripts.`];
+  }
+
+  const allTokens = [];
+  const sentences = [];
+  paras.forEach((p, idx) => {
+    for (const s of splitSentences(p.text)) {
+      const tokens = tokenize(s);
+      allTokens.push(...tokens);
+      sentences.push({ text: s, tokens, idx, section: p.sectionTitle });
+    }
+  });
+
+  if (sentences.length === 0) {
+    return paras.slice(0, 3).map((p) => p.text);
+  }
+
+  const freq = new Map();
+  for (const t of allTokens) {
+    freq.set(t, (freq.get(t) || 0) + 1);
+  }
+
+  const scored = sentences.map((s, order) => {
+    let score = s.tokens.reduce((acc, t) => acc + (freq.get(t) || 0), 0) / Math.max(4, s.tokens.length);
+    if (order < 3) score *= 1.3; // lead-sentence priority
+    if (s.text.length > 180) score *= 0.85;
+    return { ...s, score, order };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  const chosen = [];
+  for (const item of scored) {
+    if (chosen.length >= 3) break;
+    const isDuplicate = chosen.some((c) => {
+      const overlap = item.tokens.filter((t) => c.tokens.includes(t)).length;
+      return overlap / Math.max(1, Math.min(item.tokens.length, c.tokens.length)) > 0.55;
+    });
+    if (!isDuplicate) chosen.push(item);
+  }
+
+  chosen.sort((a, b) => a.order - b.order);
+  return chosen.map((c) => c.text);
+}
+
+/**
+ * Plain-English simplification of the current page or active paragraph.
+ */
+export function explainSimply(page, activeParagraphText = '') {
+  const bullets = summarizePage(page);
+  const lead = activeParagraphText
+    ? splitSentences(activeParagraphText)[0] || activeParagraphText
+    : bullets[0] || '';
+
+  const concise = bullets
+    .slice(0, 2)
+    .map((b) => b.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim())
+    .join(' ');
+
+  if (!concise && !lead) {
+    return `This page is titled "${page?.title || 'Unknown'}". Use Next heading or Read page to explore its sections.`;
+  }
+
+  return `In simple words: ${concise || lead}`;
+}
+
+/**
+ * Extract key terms and contextual explanations from page text.
+ */
+export function extractKeyTerms(page) {
+  const paras = (page?.blocks || []).filter((b) => b.type === 'paragraph' || b.type === 'list');
+  const text = paras.map((p) => p.text).join(' ');
+  const tokens = tokenize(text);
+  const counts = new Map();
+  for (const t of tokens) {
+    counts.set(t, (counts.get(t) || 0) + 1);
+  }
+
+  const topWords = [...counts.entries()]
+    .filter(([word, count]) => count >= 2 && word.length >= 5)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([word]) => word);
+
+  if (topWords.length === 0) {
+    return 'No repeated technical terms detected on this page.';
+  }
+
+  const lines = topWords.map((word) => {
+    const matchPara = paras.find((p) => p.text.toLowerCase().includes(word));
+    const firstSentence = matchPara ? splitSentences(matchPara.text).find((s) => s.toLowerCase().includes(word)) : '';
+    const snippet = firstSentence ? firstSentence.slice(0, 120) : '';
+    return `• ${word.charAt(0).toUpperCase() + word.slice(1)}: ${snippet || 'Key topic covered on this page.'}`;
+  });
+
+  return lines.join('\n');
+}
+
+/**
+ * Question-answering grounded strictly in the loaded webpage's blocks.
+ */
+export function answerQuestion(page, question) {
+  const q = (question || '').trim();
+  if (!q) return { answer: 'Please enter or speak a question about this page.', citation: '' };
+
+  if (/heading|outline|section|structure/i.test(q)) {
+    const hs = page?.headings || [];
+    if (hs.length === 0) {
+      return { answer: 'This page has no section headings marked up.', citation: 'Structure scan' };
+    }
+    return {
+      answer: `Headings on this page: ${hs.map((h, i) => `${i + 1}. ${h.text}`).join('; ')}.`,
+      citation: `${hs.length} headings`,
+    };
+  }
+
+  if (/summarize|summary|tl;?dr/i.test(q)) {
+    return {
+      answer: summarizePage(page).join(' '),
+      citation: 'Page summary',
+    };
+  }
+
+  if (/image|picture|photo|figure/i.test(q)) {
+    const imgs = page?.images || [];
+    if (imgs.length === 0) {
+      return { answer: 'No content images were detected on this page.', citation: 'Image scan' };
+    }
+    return {
+      answer: imgs.map((img, i) => `Image ${i + 1}: ${img.aiDescription}`).join(' '),
+      citation: `${imgs.length} image(s)`,
+    };
+  }
+
+  const qTokens = tokenize(q);
+  const paras = (page?.blocks || []).filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list');
+  if (paras.length === 0) {
+    return {
+      answer: `I could not find detailed article text on ${page?.title || 'this page'}. Try switching to Live Web View if it is an interactive app.`,
+      citation: 'Reader status',
+    };
+  }
+
+  let best = null;
+  let bestScore = 0;
+
+  for (const p of paras) {
+    for (const sentence of splitSentences(p.text)) {
+      const sTokens = tokenize(sentence);
+      let score = 0;
+      for (const qt of qTokens) {
+        if (sTokens.includes(qt)) score += 2;
+        else if (sTokens.some((st) => st.startsWith(qt.slice(0, 4)) && qt.length >= 4)) score += 1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = { sentence, section: p.sectionTitle || 'Article' };
+      }
+    }
+  }
+
+  if (!best || bestScore === 0) {
+    const fallback = summarizePage(page)[0] || paras[0].text;
+    return {
+      answer: `No exact match for "${q}" was found, but the main topic states: ${fallback}`,
+      citation: 'Closest context',
+    };
+  }
+
+  return {
+    answer: best.sentence,
+    citation: `From ${best.section}`,
+  };
+}
+
+/**
+ * Voice command NLU parser for hands-free browser control.
+ */
+export function parseVoiceCommand(transcript) {
+  const raw = (transcript || '').trim();
+  const text = raw.toLowerCase().replace(/[.!?]+$/g, '').trim();
+
+  if (!text) return { intent: 'unknown', raw };
+
+  if (/^(go back|back|previous page)$/.test(text)) return { intent: 'back' };
+  if (/^(go forward|forward|next page)$/.test(text)) return { intent: 'forward' };
+  if (/^(reload|refresh|reload page|refresh page)$/.test(text)) return { intent: 'reload' };
+  if (/^(go home|home|open home|start page)$/.test(text)) return { intent: 'navigate', target: 'navi://home' };
+
+  if (/^(new tab|open new tab|create tab)$/.test(text)) return { intent: 'new_tab' };
+  if (/^(close tab|close this tab)$/.test(text)) return { intent: 'close_tab' };
+  if (/^(next tab|switch tab)$/.test(text)) return { intent: 'next_tab' };
+  const tabNumMatch = text.match(/^(?:switch to |open )?tab (\d+)$/);
+  if (tabNumMatch) return { intent: 'switch_tab', index: Number(tabNumMatch[1]) - 1 };
+
+  if (/^(read|read page|play|start reading|resume|resume reading)$/.test(text)) return { intent: 'speech_play' };
+  if (/^(pause|pause reading)$/.test(text)) return { intent: 'speech_pause' };
+  if (/^(stop|stop reading|be quiet|mute speech)$/.test(text)) return { intent: 'speech_stop' };
+  if (/^(faster|speed up|increase speed)$/.test(text)) return { intent: 'speech_faster' };
+  if (/^(slower|slow down|decrease speed)$/.test(text)) return { intent: 'speech_slower' };
+
+  if (/^(next paragraph|skip paragraph|next)$/.test(text)) return { intent: 'next_paragraph' };
+  if (/^(previous paragraph|prev paragraph|last paragraph)$/.test(text)) return { intent: 'prev_paragraph' };
+  if (/^(next heading|jump to next heading|skip heading)$/.test(text)) return { intent: 'next_heading' };
+  if (/^(previous heading|prev heading)$/.test(text)) return { intent: 'prev_heading' };
+
+  if (/^(summarize|summarize page|read summary|summary)$/.test(text)) return { intent: 'ai_summarize' };
+  if (/^(explain|explain simply|simplify|simplify page)$/.test(text)) return { intent: 'ai_explain' };
+  if (/^(list headings|headings|outline)$/.test(text)) return { intent: 'ai_headings' };
+  if (/^(key terms|terms|vocabulary)$/.test(text)) return { intent: 'ai_terms' };
+  if (/^(describe images?|read image|image description)$/.test(text)) return { intent: 'describe_images' };
+
+  if (/^(dark mode|high contrast dark|night mode)$/.test(text)) return { intent: 'theme_dark' };
+  if (/^(light mode|day mode)$/.test(text)) return { intent: 'theme_light' };
+  if (/^(reader view|accessible view)$/.test(text)) return { intent: 'view_reader' };
+  if (/^(live view|web view|full page|browser view)$/.test(text)) return { intent: 'view_live' };
+  if (/^(split view)$/.test(text)) return { intent: 'view_split' };
+  if (/^(zoom in|larger text|bigger text)$/.test(text)) return { intent: 'zoom_in' };
+  if (/^(zoom out|smaller text)$/.test(text)) return { intent: 'zoom_out' };
+  if (/^(bookmark|bookmark page|save page)$/.test(text)) return { intent: 'bookmark_add' };
+  if (/^(open settings|settings|accessibility settings)$/.test(text)) return { intent: 'open_settings' };
+
+  const askMatch = text.match(/^(?:ask|question|explain why|what is|how does|who is)\s+(.+)$/);
+  if (askMatch) {
+    return { intent: 'ai_ask', question: raw };
+  }
+
+  const navMatch = text.match(/^(?:go to|open|navigate to|visit)\s+(.+)$/);
+  if (navMatch) {
+    return { intent: 'navigate', target: navMatch[1].trim() };
+  }
+
+  const searchMatch = text.match(/^(?:search|search for|look up|find)\s+(.+)$/);
+  if (searchMatch) {
+    return { intent: 'navigate', target: searchMatch[1].trim() };
+  }
+
+  // Fallback: treat multi-word spoken phrase as an AI question about the page
+  if (text.split(/\s+/).length >= 3) {
+    return { intent: 'ai_ask', question: raw };
+  }
+
+  return { intent: 'unknown', raw };
+}

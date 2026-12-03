@@ -1,0 +1,246 @@
+/**
+ * Built-in internal pages for Navi Browser (navi://home, navi://welcome, navi://bookmarks, navi://history).
+ */
+
+export const QUICK_SITES = [
+  {
+    title: 'Wikipedia (Accessible Encyclopedia)',
+    url: 'https://en.wikipedia.org/wiki/Special:Random',
+    displayUrl: 'en.wikipedia.org',
+    description: 'Explore free encyclopedia articles formatted cleanly for voice and reader navigation.',
+    category: 'Knowledge',
+  },
+  {
+    title: 'Wikipedia: Deep-sea bioluminescence (Offline Demo)',
+    url: 'navi://welcome',
+    displayUrl: 'navi://welcome',
+    description: 'Built-in showcase article with AI image description, headings, and instant speech playback.',
+    category: 'Showcase',
+  },
+  {
+    title: 'NPR Text-Only News',
+    url: 'https://text.npr.org',
+    displayUrl: 'text.npr.org',
+    description: 'Fast, low-clutter global and national news stories ideal for screen readers.',
+    category: 'News',
+  },
+  {
+    title: 'CNN Lite',
+    url: 'https://lite.cnn.com',
+    displayUrl: 'lite.cnn.com',
+    description: 'Lightweight headlines and full articles without heavy layout clutter.',
+    category: 'News',
+  },
+  {
+    title: 'W3C Web Accessibility Initiative',
+    url: 'https://www.w3.org/WAI/',
+    displayUrl: 'w3.org/WAI',
+    description: 'Standards, guidelines, and tutorials for accessible web design.',
+    category: 'Accessibility',
+  },
+  {
+    title: 'Project Gutenberg',
+    url: 'https://www.gutenberg.org',
+    displayUrl: 'gutenberg.org',
+    description: 'Over 70,000 free public-domain books ready for Navi read-aloud mode.',
+    category: 'Books',
+  },
+];
+
+export function buildWelcomePage() {
+  return {
+    url: 'navi://welcome',
+    title: 'Deep-sea bioluminescence',
+    siteName: 'Wikipedia • Reader View',
+    byline: 'From the free encyclopedia • Simplified for screen-reader and voice navigation',
+    isSecure: true,
+    headings: [
+      { id: 'heading-1', level: 2, text: '1. Overview', blockIndex: 0 },
+      { id: 'heading-2', level: 2, text: '2. Ecological roles', blockIndex: 4 },
+    ],
+    landmarks: [
+      { role: 'banner', label: 'Top browser and voice command bar' },
+      { role: 'main', label: 'Article reader' },
+      { role: 'complementary', label: 'Navi AI Assistant' },
+    ],
+    images: [
+      {
+        id: 'img-1',
+        src: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Atolla_wyvillei.jpg/640px-Atolla_wyvillei.jpg',
+        fallbackEmoji: '🪼',
+        alt: 'Translucent deep-sea jellyfish glowing with cyan-blue light along its bell margin in dark ocean water',
+        caption: 'Figure 1 • Crown jellyfish (Atolla wyvillei)',
+        aiDescription:
+          'A translucent deep-sea jellyfish centered against pitch-black water, with a ring of bright cyan-blue light pulsing around its dome to distract predators.',
+      },
+    ],
+    links: [
+      { text: 'Bioluminescence on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Bioluminescence' },
+      { text: 'Deep-sea fish on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Deep-sea_fish' },
+      { text: 'Return to Navi Start Page', href: 'navi://home' },
+    ],
+    blocks: [
+      {
+        id: 'block-1',
+        headingId: 'heading-1',
+        type: 'heading',
+        level: 2,
+        text: '1. Overview',
+        sectionTitle: '1. Overview',
+      },
+      {
+        id: 'block-2',
+        type: 'paragraph',
+        text: 'Bioluminescence is the production and emission of light by living organisms. Below the sunlit epipelagic zone, where sunlight fades completely, more than 75 percent of deep-sea animals generate their own light through a chemical reaction between luciferin and luciferase.',
+        sectionTitle: '1. Overview',
+        links: [{ text: 'Bioluminescence on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Bioluminescence' }],
+      },
+      {
+        id: 'block-3',
+        type: 'paragraph',
+        text: 'Most deep-ocean organisms emit blue or green light, because those shorter wavelengths travel farthest through seawater. This living glow helps animals locate food, signal mates, and startle predators in total darkness.',
+        sectionTitle: '1. Overview',
+        links: [],
+      },
+      {
+        id: 'block-4',
+        type: 'image',
+        idRef: 'img-1',
+        src: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Atolla_wyvillei.jpg/640px-Atolla_wyvillei.jpg',
+        alt: 'Translucent deep-sea jellyfish glowing with cyan-blue light along its bell margin in dark ocean water',
+        caption: 'Figure 1 • Crown jellyfish (Atolla wyvillei)',
+        aiDescription:
+          'A translucent deep-sea jellyfish centered against pitch-black water, with a ring of bright cyan-blue light pulsing around its dome to distract predators.',
+        sectionTitle: '1. Overview',
+      },
+      {
+        id: 'block-5',
+        headingId: 'heading-2',
+        type: 'heading',
+        level: 2,
+        text: '2. Ecological roles',
+        sectionTitle: '2. Ecological roles',
+      },
+      {
+        id: 'block-6',
+        type: 'paragraph',
+        text: 'Anglerfish use a glowing lure suspended above their jaws to attract prey within striking range, while hatchetfish match the faint light from above through counter-illumination so predators below cannot spot their silhouette.',
+        sectionTitle: '2. Ecological roles',
+        links: [{ text: 'Deep-sea fish on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Deep-sea_fish' }],
+      },
+    ],
+    get speakableBlocks() {
+      return this.blocks.filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list');
+    },
+  };
+}
+
+export function buildHomePage() {
+  return {
+    url: 'navi://home',
+    title: 'Navi Start Page',
+    siteName: 'Navi • Browse Beyond Sight',
+    byline: 'Independent AI-powered accessible browser for desktop and mobile. Speak a command, enter any URL, or search the web.',
+    isSecure: true,
+    isHomePage: true,
+    headings: [
+      { id: 'heading-1', level: 2, text: 'Quick accessible destinations', blockIndex: 0 },
+      { id: 'heading-2', level: 2, text: 'Voice & keyboard navigation guide', blockIndex: 2 },
+    ],
+    landmarks: [
+      { role: 'search', label: 'Website address or search bar' },
+      { role: 'main', label: 'Navi Start Page' },
+      { role: 'complementary', label: 'Navi AI Assistant' },
+    ],
+    images: [],
+    links: QUICK_SITES.map((s) => ({ text: s.title, href: s.url })),
+    blocks: [
+      {
+        id: 'block-1',
+        headingId: 'heading-1',
+        type: 'heading',
+        level: 2,
+        text: 'Quick accessible destinations',
+        sectionTitle: 'Quick accessible destinations',
+      },
+      {
+        id: 'block-2',
+        type: 'paragraph',
+        text: 'Welcome to Navi, your Navigation Assistant for the Visually Impaired. Enter any website address or search term in the address bar above, or press M to speak a command such as "go to wikipedia.org" or "search solar eclipses".',
+        sectionTitle: 'Quick accessible destinations',
+        links: [],
+      },
+      {
+        id: 'block-3',
+        headingId: 'heading-2',
+        type: 'heading',
+        level: 2,
+        text: 'Voice & keyboard navigation guide',
+        sectionTitle: 'Voice & keyboard navigation guide',
+      },
+      {
+        id: 'block-4',
+        type: 'paragraph',
+        text: 'Press Space to read the current page aloud or pause speech. Press H to jump directly to the next section heading, A to toggle the AI Assistant drawer, and Ctrl+L to jump to the address and search bar from anywhere.',
+        sectionTitle: 'Voice & keyboard navigation guide',
+        links: [],
+      },
+    ],
+    get speakableBlocks() {
+      return this.blocks.filter((b) => b.type === 'paragraph');
+    },
+  };
+}
+
+export function buildSearchResultsPage(query, results = []) {
+  const blocks = [
+    {
+      id: 'block-1',
+      headingId: 'heading-1',
+      type: 'heading',
+      level: 2,
+      text: `Search results for "${query}"`,
+      sectionTitle: 'Search results',
+    },
+  ];
+
+  if (results.length === 0) {
+    blocks.push({
+      id: 'block-2',
+      type: 'paragraph',
+      text: `No instant web results were returned for "${query}". Check your internet connection or enter a full website address such as en.wikipedia.org.`,
+      sectionTitle: 'Search results',
+      links: [],
+    });
+  } else {
+    results.forEach((res, idx) => {
+      blocks.push({
+        id: `block-res-${idx + 1}`,
+        type: 'paragraph',
+        text: `${idx + 1}. ${res.title} — ${res.snippet || res.url}`,
+        sectionTitle: 'Search results',
+        links: [{ text: `Open ${res.title}`, href: res.url }],
+        searchResult: res,
+      });
+    });
+  }
+
+  return {
+    url: `navi://search?q=${encodeURIComponent(query)}`,
+    title: `Search: ${query}`,
+    siteName: 'Navi Web Search',
+    byline: `${results.length} accessible web results for "${query}"`,
+    isSecure: true,
+    isSearchPage: true,
+    searchQuery: query,
+    searchResults: results,
+    headings: [{ id: 'heading-1', level: 2, text: `Search results for "${query}"`, blockIndex: 0 }],
+    landmarks: [{ role: 'main', label: 'Web search results' }],
+    images: [],
+    links: results.map((r) => ({ text: r.title, href: r.url })),
+    blocks,
+    get speakableBlocks() {
+      return this.blocks.filter((b) => b.type === 'paragraph');
+    },
+  };
+}

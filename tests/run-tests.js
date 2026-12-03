@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { parseHTML } from 'linkedom';
+import { Readability } from '@mozilla/readability';
+import { extractPageFromDocument, normalizeUrlInput, stripTrackingParams } from '../shared/extractor.js';
+import { answerQuestion, explainSimply, extractKeyTerms, parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
+import { buildHomePage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+
+let passed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    console.error(`FAIL: ${name}`);
+    throw err;
+  }
+}
+
+test('stripTrackingParams removes utm and fbclid parameters', () => {
+  const cleaned = stripTrackingParams('https://example.com/article?id=42&utm_source=twitter&fbclid=xyz');
+  assert.equal(cleaned, 'https://example.com/article?id=42');
+});
+
+test('normalizeUrlInput distinguishes internal, URL, domain, and search query', () => {
+  assert.deepEqual(normalizeUrlInput('navi://home'), { type: 'internal', url: 'navi://home' });
+  assert.deepEqual(normalizeUrlInput('en.wikipedia.org/wiki/Moon'), {
+    type: 'url',
+    url: 'https://en.wikipedia.org/wiki/Moon',
+  });
+  assert.deepEqual(normalizeUrlInput('how do stars shine'), {
+    type: 'search',
+    query: 'how do stars shine',
+  });
+});
+
+test('extractPageFromDocument parses headings, paragraphs, links, and figure descriptions', () => {
+  const html = `
+    <!DOCTYPE html>
+    <html>
+      <head><title>Ocean Acoustics</title></head>
+      <body>
+        <main>
+          <h1>Ocean Acoustics</h1>
+          <h2>1. Sound underwater</h2>
+          <p>Sound travels nearly five times faster in seawater than in dry air because water molecules are packed more closely together.</p>
+          <figure>
+            <img src="/images/sonar.jpg" alt="Sonar wave diagram showing blue sound pulses traveling across deep ocean terrain" />
+            <figcaption>Figure 1: Deep ocean sonar mapping</figcaption>
+          </figure>
+          <p>Whales and dolphins rely on underwater sound waves for long-distance communication and echolocation across dark ocean basins. Read more at <a href="/wiki/Echolocation">Echolocation</a>.</p>
+        </main>
+      </body>
+    </html>
+  `;
+  const { document } = parseHTML(html);
+  const page = extractPageFromDocument(document, 'https://example.org/ocean', Readability);
+
+  assert.equal(page.title, 'Ocean Acoustics');
+  assert.equal(page.isSecure, true);
+  assert.ok(page.headings.length >= 2);
+  assert.ok(page.speakableBlocks.length >= 2);
+  assert.equal(page.images.length, 1);
+  assert.ok(page.images[0].aiDescription.includes('Sonar wave diagram'));
+  assert.equal(page.links[0].href, 'https://example.org/wiki/Echolocation');
+});
+
+test('AI engine summarizes, simplifies, extracts terms, and answers questions with citations', () => {
+  const welcome = buildWelcomePage();
+  const summary = summarizePage(welcome);
+  assert.equal(summary.length, 3);
+
+  const simple = explainSimply(welcome);
+  assert.ok(simple.startsWith('In simple words:'));
+
+  const terms = extractKeyTerms(welcome);
+  assert.ok(terms.includes('•'));
+
+  const qa = answerQuestion(welcome, 'How do anglerfish hunt in the dark?');
+  assert.ok(qa.answer.toLowerCase().includes('anglerfish'));
+  assert.ok(qa.citation.includes('Ecological roles'));
+});
+
+test('Voice command NLU parses navigation, speech, AI, and view intents', () => {
+  assert.deepEqual(parseVoiceCommand('go to wikipedia.org'), { intent: 'navigate', target: 'wikipedia.org' });
+  assert.deepEqual(parseVoiceCommand('search solar eclipses'), { intent: 'navigate', target: 'solar eclipses' });
+  assert.deepEqual(parseVoiceCommand('pause reading'), { intent: 'speech_pause' });
+  assert.deepEqual(parseVoiceCommand('next heading'), { intent: 'next_heading' });
+  assert.deepEqual(parseVoiceCommand('summarize page'), { intent: 'ai_summarize' });
+  assert.deepEqual(parseVoiceCommand('dark mode'), { intent: 'theme_dark' });
+  assert.deepEqual(parseVoiceCommand('switch to tab 2'), { intent: 'switch_tab', index: 1 });
+});
+
+test('Default pages construct valid home and search models', () => {
+  const home = buildHomePage();
+  assert.equal(home.url, 'navi://home');
+  assert.ok(home.speakableBlocks.length >= 2);
+
+  const search = buildSearchResultsPage('bioluminescence', [
+    { title: 'Bioluminescence', url: 'https://en.wikipedia.org/wiki/Bioluminescence', snippet: 'Light emitted by living organisms.' },
+  ]);
+  assert.equal(search.searchResults.length, 1);
+  assert.ok(search.speakableBlocks.length === 1);
+});
+
+console.log(`\nAll ${passed} Navi Browser core tests passed.`);

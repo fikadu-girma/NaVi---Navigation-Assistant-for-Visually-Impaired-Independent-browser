@@ -1,0 +1,37 @@
+{
+  "name": "navi-browser",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Navi (Navigation Assistant for Visually Impaired) — Independent AI-powered accessible web browser for Desktop and Mobile.",
+  "main": "electron/main.js",
+  "author": "Navi Accessibility Team",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "server": "node server/index.js",
+    "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
+    "start": "npm run build && node node_modules/electron/cli.js .",
+    "desktop": "node node_modules/electron/cli.js .",
+    "mobile:sync": "npm run build && npx cap sync",
+    "mobile:android": "npm run build && npx cap sync android",
+    "test": "node tests/run-tests.js"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.2.0",
+    "@capacitor/core": "^7.2.0",
+    "@mozilla/readability": "^0.6.0",
+    "linkedom": "^0.18.12"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.2.0",
+    "autoprefixer": "^10.4.21",
+    "concurrently": "^9.1.2",
+    "electron": "41.3.0",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^3.4.17",
+    "vite": "^6.2.5",
+    "wait-on": "^8.0.3"
+  }
+}

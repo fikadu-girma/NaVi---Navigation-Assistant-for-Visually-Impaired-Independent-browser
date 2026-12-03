@@ -1,0 +1,526 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Navi Browser Workspace — Browse Beyond Sight</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#780026',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#9F1239',
+        'light-on-primary-container': '#FFADB6',
+        'light-secondary': '#006781',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#8FDFFF',
+        'light-on-secondary-container': '#00647D',
+        'light-tertiary': '#004231',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#005C45',
+        'light-on-tertiary-container': '#88D2B5',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FFF8F7',
+        'light-on-background': '#251819',
+        'light-surface': '#FFF8F7',
+        'light-surface-dim': '#EDD4D5',
+        'light-surface-bright': '#FFF8F7',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFF0F0',
+        'light-surface-container': '#FFE9EA',
+        'light-surface-container-high': '#FCE2E3',
+        'light-surface-container-highest': '#F6DDDE',
+        'light-on-surface': '#251819',
+        'light-surface-variant': '#FDDADC',
+        'light-on-surface-variant': '#594143',
+        'light-outline': '#8C7072',
+        'light-outline-variant': '#E0BEC1',
+        'light-inverse-surface': '#3C2C2E',
+        'light-inverse-on-surface': '#FFECED',
+        'light-inverse-primary': '#FFB2BA',
+        'dark-primary': '#FFB2BA',
+        'dark-on-primary': '#670020',
+        'dark-primary-container': '#9F1239',
+        'dark-on-primary-container': '#FFADB6',
+        'dark-secondary': '#81D1F0',
+        'dark-on-secondary': '#003544',
+        'dark-secondary-container': '#006F8A',
+        'dark-on-secondary-container': '#BEEBFF',
+        'dark-tertiary': '#8BD5B8',
+        'dark-on-tertiary': '#003829',
+        'dark-tertiary-container': '#005C45',
+        'dark-on-tertiary-container': '#88D2B5',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#1D1011',
+        'dark-on-background': '#F6DDDE',
+        'dark-surface': '#1D1011',
+        'dark-surface-dim': '#1D1011',
+        'dark-surface-bright': '#453536',
+        'dark-surface-container-lowest': '#170B0C',
+        'dark-surface-container-low': '#251819',
+        'dark-surface-container': '#2A1C1D',
+        'dark-surface-container-high': '#352627',
+        'dark-surface-container-highest': '#413132',
+        'dark-on-surface': '#F6DDDE',
+        'dark-surface-variant': '#594143',
+        'dark-on-surface-variant': '#E0BEC1',
+        'dark-outline': '#A8898C',
+        'dark-outline-variant': '#594143',
+        'dark-inverse-surface': '#F6DDDE',
+        'dark-inverse-on-surface': '#3C2C2E',
+        'dark-inverse-primary': '#B32446',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Work Sans"', 'sans-serif'],
+        'headline': ['"Work Sans"', 'sans-serif'],
+        'title': ['"Work Sans"', 'sans-serif'],
+        'body': ['"Source Sans 3"', 'sans-serif'],
+        'label': ['"Work Sans"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@500;600;700&amp;family=Source+Sans+3:wght@400;500;600&amp;family=Source+Code+Pro:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col bg-light-surface text-light-on-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Skip to main content link for screen readers & keyboard users -->
+    <a href="#reader-main" class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-gutter-md focus:py-gutter-sm focus:rounded-full focus:bg-light-primary focus:text-light-on-primary font-label text-label-md">
+      Skip to webpage content
+    </a>
+
+    <!-- Top Browser & Voice Command Chrome -->
+    <header class="sticky top-0 z-30 bg-light-surface-container-low border-b border-light-outline-variant px-gutter-lg py-gutter-sm">
+      <div class="max-w-7xl mx-auto flex flex-col gap-gutter-sm">
+        <!-- Row 1: Brand, Navigation, URL/Search Bar, Primary Voice Mic, Settings -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <!-- Brand + Active Tab Pill -->
+          <div class="flex items-center gap-gutter-md">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-primary text-light-on-primary">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">visibility_off</span>
+              </span>
+              <div class="flex flex-col">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface leading-none">Navi</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Browse Beyond Sight</span>
+              </div>
+            </div>
+
+            <div class="hidden xl:flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant">
+              <span class="material-symbols-outlined text-light-secondary text-body-md" aria-hidden="true">public</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Wikipedia: Deep-sea bioluminescence</span>
+            </div>
+          </div>
+
+          <!-- Browser History + Unified URL/Search Bar -->
+          <div class="flex-1 flex items-center gap-gutter-sm min-w-0 max-w-2xl">
+            <div class="flex items-center gap-gutter-xs" role="group" aria-label="Page history">
+              <!-- COMPONENT: button-icon -->
+              <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Go back" class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+              </button>
+              <!-- COMPONENT: button-icon -->
+              <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Go forward" class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+              </button>
+              <!-- COMPONENT: button-icon -->
+              <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Reload page" class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">refresh</span>
+              </button>
+            </div>
+
+            <!-- COMPONENT: searchbar-standard -->
+            <form id="url-form" data-component-id="searchbar-standard" data-component-type="searchbar" data-component-variant="standard" role="search" class="flex items-center flex-1 min-h-11 rounded-full bg-light-surface-container-lowest border border-light-outline px-gutter-md gap-gutter-sm focus-within:border-light-primary focus-within:ring-2 focus-within:ring-light-primary">
+              <span class="material-symbols-outlined text-light-tertiary text-title-lg" aria-hidden="true">lock</span>
+              <input id="search-input-01" type="search" aria-label="Website address or search" value="en.wikipedia.org/wiki/Deep-sea_bioluminescence" placeholder="Enter URL or search web (Ctrl+L)" class="flex-1 min-w-0 bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0">
+              <kbd data-design-text-token="mono-sm" class="hidden sm:inline-block px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm">Ctrl+L</kbd>
+              <button type="submit" aria-label="Go to website or search" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+              </button>
+            </form>
+          </div>
+
+          <!-- Primary Voice Command Mic + Accessibility Settings -->
+          <div class="flex items-center gap-gutter-sm">
+            <!-- COMPONENT: button-with-icon -->
+            <button id="mic-toggle-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" aria-pressed="false" class="inline-flex items-center justify-center gap-gutter-sm min-h-11 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">mic</span>
+              <span id="mic-btn-label" data-design-text-token="label-lg">Speak command</span>
+              <kbd data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-primary-container text-light-on-primary font-mono text-mono-sm">M</kbd>
+            </button>
+
+            <!-- COMPONENT: button-icon -->
+            <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Accessibility and voice settings" class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">accessibility_new</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 2: Unified Speech Playback & Landmark Navigation Bar -->
+        <nav aria-label="Speech playback and page landmark controls" class="flex flex-wrap items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <!-- COMPONENT: button-secondary-with-icon -->
+            <button id="speech-toggle-btn" data-component-id="button-secondary-with-icon" data-component-type="button" data-component-variant="secondary" type="button" aria-pressed="true" class="inline-flex items-center justify-center gap-gutter-sm min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md transition-colors duration-state-change ease-state-change hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-secondary">
+              <span id="speech-toggle-icon" class="material-symbols-outlined text-title-lg" aria-hidden="true">pause</span>
+              <span id="speech-toggle-label" data-design-text-token="label-md">Pause reading</span>
+              <kbd data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-on-secondary-container text-light-on-secondary font-mono text-mono-sm">Space</kbd>
+            </button>
+
+            <!-- COMPONENT: button-secondary -->
+            <button id="speech-stop-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">stop</span>
+              <span data-design-text-token="label-md">Stop</span>
+            </button>
+
+            <!-- COMPONENT: button-secondary -->
+            <button id="speech-speed-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" aria-label="Change speech speed, currently 1.1x" class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-md tabular-nums transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">speed</span>
+              <span id="speech-speed-label" data-design-text-token="label-md">1.1x speed</span>
+            </button>
+
+            <div class="h-6 w-px bg-light-outline-variant hidden sm:block" aria-hidden="true"></div>
+
+            <!-- Landmark Stepper -->
+            <!-- COMPONENT: button-secondary -->
+            <button id="next-heading-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">format_h2</span>
+              <span data-design-text-token="label-md">Next heading</span>
+              <kbd data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm">H</kbd>
+            </button>
+          </div>
+
+          <!-- Spoken Feedback Live Status -->
+          <div role="status" aria-live="polite" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant">
+            <span class="material-symbols-outlined text-light-secondary text-title-lg" aria-hidden="true">graphic_eq</span>
+            <span id="spoken-status-text" data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">
+              Speaking paragraph 2 of 6 • Press Space to pause
+            </span>
+          </div>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Workspace: Focused Webpage Reader + Collapsible AI Assistant Drawer -->
+    <div class="flex-1 max-w-7xl w-full mx-auto px-gutter-lg py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+
+      <!-- Left/Center: Focused Accessible Webpage Reader -->
+      <main id="reader-main" class="lg:col-span-8 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-lg">
+        <header class="flex flex-col gap-gutter-sm pb-gutter-md border-b border-light-outline-variant">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary">WIKIPEDIA • READER VIEW</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant tabular-nums">6 headings • 1 image described</span>
+          </div>
+          <!-- COMPONENT: typography-display -->
+          <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="display-lg" class="font-display text-display-lg text-light-on-surface text-balance">Deep-sea bioluminescence</h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-pretty">
+            From the free encyclopedia • Simplified for screen-reader and voice navigation
+          </p>
+        </header>
+
+        <!-- Section 1: Overview -->
+        <section aria-labelledby="heading-overview" class="flex flex-col gap-gutter-md max-w-prose">
+          <h2 id="heading-overview" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">
+            1. Overview
+          </h2>
+
+          <p id="para-1" data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface text-pretty p-gutter-md rounded-md">
+            Bioluminescence is the production and emission of light by living organisms. Below the sunlit epipelagic zone, where sunlight fades completely, more than 75 percent of deep-sea animals generate their own light through a chemical reaction between luciferin and luciferase.
+          </p>
+
+          <!-- Actively Spoken Paragraph (Highlighted) -->
+          <div id="para-2" class="p-gutter-md rounded-md bg-light-surface-container-low border-2 border-light-primary flex flex-col gap-gutter-xs" aria-current="step">
+            <div class="flex items-center gap-gutter-xs">
+              <span class="material-symbols-outlined text-light-primary text-body-lg" aria-hidden="true">volume_up</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-primary">Reading aloud now</span>
+            </div>
+            <!-- COMPONENT: typography-body -->
+            <p data-component-id="typography-body" data-component-type="typography" data-component-variant="body" data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface text-pretty">Most deep-ocean organisms emit blue or green light, because those shorter wavelengths travel farthest through seawater. This living glow helps animals locate food, signal mates, and startle predators in total darkness.</p>
+          </div>
+        </section>
+
+        <!-- Embedded Image + AI Image Description Card -->
+        <section aria-label="Article figure and AI image description" class="grid grid-cols-1 md:grid-cols-12 gap-gutter-md items-stretch">
+          <figure class="md:col-span-6 rounded-lg overflow-hidden border border-light-outline-variant bg-light-surface-container-lowest">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBNGcdnt8rSjd9ZJ51P5sJXjd-jd4SNQAoslLemNdpL6Lo1_lwECEC03mQm0Ewm8GC5J3sWpd9w49LccMjQxUBzw8VmT74Yt6cyy0udjqr-HrzETktFEa1nKMTbzYlRiMg77ehe_WqnpT2ojfbXAMU3LXTqsNrw1F8-NV5INKG6D1ilssgStcOOGZHYgYOtcckbsZjAjj3npqBOHTbr7z4r5PexGIZR0ZKcPHbL7eOedOHrvytUdW543nM8l0zzX_ixbmA" alt="Translucent deep-sea jellyfish glowing with cyan-blue light along its bell margin in dark ocean water" class="w-full h-56 object-cover">
+          </figure>
+
+          <!-- COMPONENT: card-action -->
+          <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="md:col-span-6 h-full rounded-lg bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm">
+            <header class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center gap-gutter-xs text-light-secondary">
+                <span class="material-symbols-outlined text-title-lg" aria-hidden="true">image_search</span>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">AI image description</h3>
+              </div>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Figure 1 • Crown jellyfish (Atolla wyvillei)</p>
+            </header>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface text-pretty">
+              A translucent deep-sea jellyfish centered against pitch-black water, with a ring of bright cyan-blue light pulsing around its dome to distract predators.
+            </p>
+            <footer class="flex items-center gap-gutter-sm pt-gutter-xs">
+              <button id="read-image-btn" type="button" class="inline-flex items-center gap-gutter-xs min-h-10 px-gutter-md py-gutter-xs rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-secondary">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">volume_up</span>
+                <span data-design-text-token="label-md">Read description</span>
+              </button>
+            </footer>
+          </article>
+        </section>
+
+        <!-- Section 2: Ecological roles -->
+        <section aria-labelledby="heading-ecology" class="flex flex-col gap-gutter-md max-w-prose">
+          <h2 id="heading-ecology" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">
+            2. Ecological roles
+          </h2>
+          <p id="para-3" data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface text-pretty p-gutter-md rounded-md">
+            Anglerfish use a glowing lure suspended above their jaws to attract prey within striking range, while hatchetfish match the faint light from above through counter-illumination so predators below cannot spot their silhouette.
+          </p>
+        </section>
+      </main>
+
+      <!-- Right Rail: Navi AI Assistant Drawer -->
+      <aside aria-label="Navi AI Assistant" class="lg:col-span-4 rounded-lg bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+        <header class="flex items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-outline-variant">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-secondary text-light-on-secondary">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">auto_awesome</span>
+            </span>
+            <div>
+              <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface">AI Assistant</h2>
+              <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-tertiary text-balance">Privacy active • No form data sent</p>
+            </div>
+          </div>
+          <kbd data-design-text-token="mono-sm" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-mono text-mono-sm">A</kbd>
+        </header>
+
+        <!-- Page Summary Card -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Page summary</h3>
+            <button id="read-summary-btn" type="button" aria-label="Read page summary aloud" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-low text-light-secondary font-label text-label-sm hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-secondary">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+              <span data-design-text-token="label-sm">Listen</span>
+            </button>
+          </header>
+          <ul class="flex flex-col gap-gutter-xs font-body text-body-md text-light-on-surface list-disc pl-gutter-md">
+            <li data-design-text-token="body-md">Over 75% of deep-sea animals produce their own chemical light.</li>
+            <li data-design-text-token="body-md">Blue-green wavelengths travel farthest through dark ocean water.</li>
+            <li data-design-text-token="body-md">Species use light to hunt, camouflage, and warn off predators.</li>
+          </ul>
+        </article>
+
+        <!-- Quick AI Prompt Chips -->
+        <div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Quick AI actions">
+          <!-- COMPONENT: chip-with-icon -->
+          <button id="explain-simply-btn" data-component-id="chip-with-icon" data-component-type="chip" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container border border-light-secondary font-label text-label-md transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-secondary">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">auto_awesome</span>
+            <span data-design-text-token="label-md">Explain simply</span>
+          </button>
+
+          <!-- COMPONENT: chip-action -->
+          <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary">
+            <span data-design-text-token="label-md">List headings</span>
+          </button>
+
+          <!-- COMPONENT: chip-action -->
+          <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary">
+            <span data-design-text-token="label-md">Key terms</span>
+          </button>
+        </div>
+
+        <!-- Q&A Conversation Thread -->
+        <div id="qa-thread" class="flex flex-col gap-gutter-sm" aria-label="Questions and answers about this page">
+          <div class="self-end max-w-[90%] rounded-lg bg-light-surface-container-highest px-gutter-md py-gutter-sm">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface">
+              How do deep-sea fish use light to hunt?
+            </p>
+          </div>
+          <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-secondary">Navi AI</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">From Section 2</span>
+            </div>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface text-pretty">
+              Anglerfish dangle a glowing lure in front of their mouth to draw curious prey close enough to catch in the dark.
+            </p>
+          </div>
+        </div>
+
+        <!-- Ask Navi Form -->
+        <!-- COMPONENT: searchbar-with-suggestions -->
+        <form id="ai-ask-form" data-component-id="searchbar-with-suggestions" data-component-type="searchbar" data-component-variant="with-suggestions" role="search" class="mt-auto pt-gutter-sm">
+          <div class="flex items-center min-h-11 rounded-full bg-light-surface-container-lowest border border-light-outline px-gutter-md gap-gutter-sm focus-within:border-light-secondary focus-within:ring-2 focus-within:ring-light-secondary">
+            <input id="search-input-02" type="search" aria-label="Ask Navi a question about this page" placeholder="Ask about this page..." class="flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0">
+            <button type="submit" aria-label="Send question to Navi AI" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-secondary text-light-on-secondary hover:bg-light-on-secondary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-secondary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+            </button>
+          </div>
+        </form>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var micBtn = document.getElementById('mic-toggle-btn');
+      var micLabel = document.getElementById('mic-btn-label');
+      var speechBtn = document.getElementById('speech-toggle-btn');
+      var speechIcon = document.getElementById('speech-toggle-icon');
+      var speechLabel = document.getElementById('speech-toggle-label');
+      var speedBtn = document.getElementById('speech-speed-btn');
+      var speedLabel = document.getElementById('speech-speed-label');
+      var statusText = document.getElementById('spoken-status-text');
+      var explainBtn = document.getElementById('explain-simply-btn');
+      var qaThread = document.getElementById('qa-thread');
+      var aiForm = document.getElementById('ai-ask-form');
+      var aiInput = document.getElementById('search-input-02');
+
+      var speeds = ['1.0x', '1.1x', '1.25x', '1.5x'];
+      var speedIdx = 1;
+      var isSpeaking = true;
+      var isListening = false;
+
+      if (micBtn) {
+        micBtn.addEventListener('click', function () {
+          isListening = !isListening;
+          micBtn.setAttribute('aria-pressed', String(isListening));
+          micLabel.textContent = isListening ? 'Listening...' : 'Speak command';
+          statusText.textContent = isListening
+            ? 'Listening for voice command (try "Read summary" or "Next heading")'
+            : 'Microphone muted • Press M to speak a command';
+        });
+      }
+
+      if (speechBtn) {
+        speechBtn.addEventListener('click', function () {
+          isSpeaking = !isSpeaking;
+          speechBtn.setAttribute('aria-pressed', String(isSpeaking));
+          speechIcon.textContent = isSpeaking ? 'pause' : 'play_arrow';
+          speechLabel.textContent = isSpeaking ? 'Pause reading' : 'Resume reading';
+          statusText.textContent = isSpeaking
+            ? 'Speaking paragraph 2 of 6 • Press Space to pause'
+            : 'Speech paused • Press Space to resume';
+        });
+      }
+
+      if (speedBtn) {
+        speedBtn.addEventListener('click', function () {
+          speedIdx = (speedIdx + 1) % speeds.length;
+          speedLabel.textContent = speeds[speedIdx] + ' speed';
+          speedBtn.setAttribute('aria-label', 'Change speech speed, currently ' + speeds[speedIdx]);
+          statusText.textContent = 'Speech speed set to ' + speeds[speedIdx];
+        });
+      }
+
+      function appendAiReply(question, answer) {
+        var qEl = document.createElement('div');
+        qEl.className = 'self-end max-w-[90%] rounded-lg bg-light-surface-container-highest px-gutter-md py-gutter-sm';
+        qEl.innerHTML = '<p class="font-body text-body-md text-light-on-surface"></p>';
+        qEl.querySelector('p').textContent = question;
+
+        var aEl = document.createElement('div');
+        aEl.className = 'rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-xs';
+        aEl.innerHTML = '<span class="font-label text-label-sm text-light-secondary">Navi AI</span><p class="font-body text-body-md text-light-on-surface text-pretty"></p>';
+        aEl.querySelector('p').textContent = answer;
+
+        qaThread.appendChild(qEl);
+        qaThread.appendChild(aEl);
+        statusText.textContent = 'Navi AI answered: ' + answer.slice(0, 60) + '...';
+      }
+
+      if (explainBtn) {
+        explainBtn.addEventListener('click', function () {
+          appendAiReply(
+            'Explain this page simply',
+            'Deep-sea creatures make their own blue-green glow using body chemicals so they can see, hunt, and stay safe in pitch-black water.'
+          );
+        });
+      }
+
+      if (aiForm) {
+        aiForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var q = (aiInput.value || '').trim();
+          if (!q) return;
+          appendAiReply(q, 'Based on this Wikipedia article, bioluminescence is most common below 200 meters where sunlight cannot reach.');
+          aiInput.value = '';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

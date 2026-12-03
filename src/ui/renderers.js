@@ -1,0 +1,1033 @@
+import { QUICK_SITES } from '../../shared/default-pages.js';
+import { getActiveTab } from '../state/store.js';
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getDisplayUrl(url) {
+  if (!url) return '';
+  return url.replace(/^https?:\/\//i, '');
+}
+
+function getZoomScaleClass(zoom) {
+  const map = {
+    100: 'text-[100%]',
+    125: 'text-[115%]',
+    150: 'text-[130%]',
+    175: 'text-[145%]',
+    200: 'text-[160%]',
+  };
+  return map[zoom] || 'text-[100%]';
+}
+
+/**
+ * Renders the static outer shell once so live <webview> instances are never unnecessarily recreated.
+ */
+export function mountBrowserShell(rootEl) {
+  rootEl.innerHTML = `
+    <div id="navi-root" class="min-h-screen flex flex-col bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface pb-20 lg:pb-0">
+      <a href="#reader-main" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-gutter-md focus:py-gutter-sm focus:rounded-full focus:bg-light-primary focus:text-light-on-primary dark:focus:bg-dark-primary dark:focus:text-dark-on-primary font-label text-label-md">
+        Skip to webpage content
+      </a>
+
+      <!-- Top Tab Strip + Mode Switcher -->
+      <div id="navi-tab-strip" class="bg-light-surface-container dark:bg-dark-surface-container border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm sm:px-gutter-lg py-gutter-xs"></div>
+
+      <!-- Top Browser & Voice Command Chrome -->
+      <header id="navi-header" class="sticky top-0 z-30 bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm sm:px-gutter-lg py-gutter-sm">
+        <div class="max-w-[1440px] mx-auto flex flex-col gap-gutter-sm">
+          <!-- Row 1: Brand, Navigation, URL/Search Bar, Mic, Settings -->
+          <div id="navi-toolbar-row1" class="flex flex-wrap items-center justify-between gap-gutter-sm sm:gap-gutter-md"></div>
+          <!-- Row 2: Speech Playback & Landmark Controls -->
+          <nav id="navi-toolbar-row2" aria-label="Speech playback and page landmark controls" class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant"></nav>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <div id="navi-workspace" class="flex-1 max-w-[1440px] w-full mx-auto px-gutter-sm sm:px-gutter-lg py-gutter-md sm:py-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+        <!-- Main Content Column (Reader and/or Live Chromium View) -->
+        <div id="navi-main-col" class="lg:col-span-8 flex flex-col gap-gutter-md min-w-0">
+          <!-- Live Web View Host (persistent so Electron <webview> keeps state) -->
+          <section id="live-webview-section" aria-label="Live webpage view" class="hidden rounded-lg overflow-hidden border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest flex-col">
+            <div id="live-webview-banner" class="flex flex-wrap items-center justify-between gap-gutter-sm px-gutter-md py-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant"></div>
+            <div id="live-webview-container" class="w-full h-[65vh] min-h-[460px] bg-white relative"></div>
+          </section>
+
+          <!-- Accessible Reader View -->
+          <main id="reader-main" tabindex="-1" class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md sm:p-gutter-xl flex flex-col gap-gutter-lg"></main>
+        </div>
+
+        <!-- Desktop Right Rail / Mobile Slide-up Sheet: Navi AI Assistant -->
+        <aside id="ai-assistant-panel" aria-label="Navi AI Assistant" class="lg:col-span-4 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md"></aside>
+      </div>
+
+      <!-- Mobile Bottom Accessibility Dock (< lg) -->
+      <nav id="mobile-bottom-dock" aria-label="Mobile quick accessibility controls" class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm pt-gutter-xs navi-safe-bottom"></nav>
+
+      <!-- Modal Layer (Settings, Voice Command Bar, Bookmarks, History, Mobile Tabs) -->
+      <div id="navi-modal-layer" class="hidden fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px] items-center justify-center p-gutter-md" role="dialog" aria-modal="true"></div>
+    </div>
+  `;
+}
+
+export function renderTabStrip(state) {
+  const host = document.getElementById('navi-tab-strip');
+  if (!host) return;
+  const activeTab = getActiveTab(state);
+
+  const tabsHtml = state.tabs
+    .map((tab, idx) => {
+      const isActive = tab.id === activeTab.id;
+      return `
+        <div role="presentation" class="inline-flex items-center max-w-[230px] min-w-[130px] rounded-full border transition-colors duration-state-change ease-state-change ${
+          isActive
+            ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-primary dark:border-dark-primary text-light-on-surface dark:text-dark-on-surface'
+            : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+        }">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${isActive}"
+            data-action="switch-tab"
+            data-tab-id="${escapeHtml(tab.id)}"
+            title="${escapeHtml(tab.title)} (${escapeHtml(tab.url)})"
+            class="flex-1 min-w-0 flex items-center gap-gutter-xs pl-gutter-md pr-gutter-xs py-1.5 text-left font-label text-label-sm truncate rounded-l-full"
+          >
+            <span class="material-symbols-outlined text-body-md ${isActive ? 'text-light-primary dark:text-dark-primary' : ''}" aria-hidden="true">${
+              tab.loading ? 'hourglass_top' : tab.url.startsWith('navi://') ? 'explore' : 'public'
+            }</span>
+            <span class="truncate">${idx + 1}. ${escapeHtml(tab.title || 'New tab')}</span>
+          </button>
+          ${
+            state.tabs.length > 1
+              ? `<button
+                  type="button"
+                  data-action="close-tab"
+                  data-tab-id="${escapeHtml(tab.id)}"
+                  aria-label="Close tab ${escapeHtml(tab.title)}"
+                  class="inline-flex items-center justify-center w-7 h-7 mr-1 rounded-full hover:bg-light-surface-variant dark:hover:bg-dark-surface-variant text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                >
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+                </button>`
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  const viewBtn = (mode, icon, label) => {
+    const active = state.viewMode === mode;
+    return `
+      <button
+        type="button"
+        data-action="set-view-mode"
+        data-mode="${mode}"
+        aria-pressed="${active}"
+        class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full font-label text-label-sm transition-colors duration-state-change ${
+          active
+            ? 'bg-light-secondary text-light-on-secondary dark:bg-dark-secondary dark:text-dark-on-secondary'
+            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest'
+        }"
+      >
+        <span class="material-symbols-outlined text-body-md" aria-hidden="true">${icon}</span>
+        <span class="hidden sm:inline">${label}</span>
+      </button>
+    `;
+  };
+
+  host.innerHTML = `
+    <div class="max-w-[1440px] mx-auto flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-xs overflow-x-auto navi-tab-scroll flex-1 min-w-0 py-0.5" role="tablist" aria-label="Browser tabs">
+        ${tabsHtml}
+        <button
+          type="button"
+          data-action="new-tab"
+          aria-label="Open new tab (Ctrl+T)"
+          class="inline-flex items-center justify-center gap-1 shrink-0 min-h-8 px-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+        >
+          <span class="material-symbols-outlined text-body-md" aria-hidden="true">add</span>
+          <span class="hidden md:inline">New tab</span>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-gutter-xs shrink-0">
+        <div role="group" aria-label="Browser view mode" class="inline-flex items-center p-0.5 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
+          ${viewBtn('reader', 'article', 'Reader')}
+          ${viewBtn('live', 'web', 'Live web')}
+          ${viewBtn('split', 'vertical_split', 'Split')}
+        </div>
+
+        <button
+          type="button"
+          data-action="open-modal"
+          data-modal="bookmarks"
+          aria-label="Open bookmarks"
+          class="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+        >
+          <span class="material-symbols-outlined text-body-md" aria-hidden="true">bookmarks</span>
+        </button>
+
+        <button
+          type="button"
+          data-action="open-modal"
+          data-modal="history"
+          aria-label="Open browsing history"
+          class="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+        >
+          <span class="material-symbols-outlined text-body-md" aria-hidden="true">history</span>
+        </button>
+
+        <button
+          type="button"
+          data-action="toggle-theme"
+          aria-label="Switch to ${state.settings.theme === 'dark' ? 'light' : 'high-contrast dark'} theme (D)"
+          class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+        >
+          <span class="material-symbols-outlined text-body-md" aria-hidden="true">${state.settings.theme === 'dark' ? 'light_mode' : 'contrast'}</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderToolbar(state) {
+  const row1 = document.getElementById('navi-toolbar-row1');
+  const row2 = document.getElementById('navi-toolbar-row2');
+  if (!row1 || !row2) return;
+
+  const activeTab = getActiveTab(state);
+  const canBack = activeTab.historyIndex > 0;
+  const canForward = activeTab.historyIndex < activeTab.history.length - 1;
+  const isBookmarked = state.bookmarks.some((b) => b.url === activeTab.url);
+  const isSpeaking = state.speechStatus === 'speaking';
+
+  row1.innerHTML = `
+    <div class="flex items-center gap-gutter-sm">
+      <button type="button" data-action="go-home" aria-label="Navi Start Page" class="flex items-center gap-gutter-sm text-left rounded-full pr-gutter-xs">
+        <span class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary shrink-0">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">explore</span>
+        </span>
+        <span class="flex flex-col">
+          <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface leading-none">Navi</span>
+          <span class="hidden sm:inline font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Browse Beyond Sight</span>
+        </span>
+      </button>
+    </div>
+
+    <div class="flex-1 flex items-center gap-gutter-xs sm:gap-gutter-sm min-w-[240px] max-w-3xl">
+      <div class="flex items-center gap-gutter-xs" role="group" aria-label="Page history">
+        <button
+          type="button"
+          data-action="nav-back"
+          ${canBack ? '' : 'disabled'}
+          aria-label="Go back"
+          class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant disabled:opacity-40 hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+        >
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
+        </button>
+        <button
+          type="button"
+          data-action="nav-forward"
+          ${canForward ? '' : 'disabled'}
+          aria-label="Go forward"
+          class="hidden sm:inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant disabled:opacity-40 hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+        >
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+        </button>
+        <button
+          type="button"
+          data-action="nav-reload"
+          aria-label="Reload page"
+          class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+        >
+          <span class="material-symbols-outlined text-title-lg ${activeTab.loading ? 'animate-spin' : ''}" aria-hidden="true">${
+            activeTab.loading ? 'progress_activity' : 'refresh'
+          }</span>
+        </button>
+      </div>
+
+      <form id="url-form" role="search" class="flex items-center flex-1 min-h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline px-gutter-md gap-gutter-sm focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
+        <span class="material-symbols-outlined text-light-tertiary dark:text-dark-tertiary text-title-lg" aria-hidden="true">${
+          activeTab.page?.isSecure ? 'lock' : 'public'
+        }</span>
+        <input
+          id="url-input"
+          type="search"
+          aria-label="Website address or search"
+          value="${escapeHtml(getDisplayUrl(activeTab.url))}"
+          placeholder="Enter URL or search web (Ctrl+L)"
+          class="flex-1 min-w-0 bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none"
+        >
+        <kbd class="hidden md:inline-block px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">Ctrl+L</kbd>
+        <button type="submit" aria-label="Go to website or search" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+        </button>
+      </form>
+    </div>
+
+    <div class="flex items-center gap-gutter-sm">
+      <button
+        id="mic-toggle-btn"
+        type="button"
+        data-action="toggle-mic"
+        aria-pressed="${state.isListening}"
+        class="hidden sm:inline-flex items-center justify-center gap-gutter-sm min-h-11 px-gutter-lg py-gutter-sm rounded-full ${
+          state.isListening
+            ? 'bg-light-primary-container text-light-on-primary ring-2 ring-light-primary dark:ring-dark-primary'
+            : 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary-container'
+        } font-label text-label-lg transition-colors duration-state-change"
+      >
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">${state.isListening ? 'hearing' : 'mic'}</span>
+        <span>${state.isListening ? 'Listening...' : 'Speak command'}</span>
+        <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary font-mono text-mono-sm">M</kbd>
+      </button>
+
+      <button
+        type="button"
+        data-action="open-modal"
+        data-modal="voice"
+        aria-label="Open typed voice command bar"
+        title="Voice command bar"
+        class="hidden sm:inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">keyboard_voice</span>
+      </button>
+
+      <button
+        type="button"
+        data-action="toggle-bookmark"
+        aria-pressed="${isBookmarked}"
+        aria-label="${isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}"
+        class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg ${isBookmarked ? 'text-light-primary dark:text-dark-primary' : ''}" aria-hidden="true">${
+          isBookmarked ? 'bookmark_added' : 'bookmark_add'
+        }</span>
+      </button>
+
+      <button
+        type="button"
+        data-action="open-modal"
+        data-modal="settings"
+        aria-label="Accessibility and voice settings"
+        class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">accessibility_new</span>
+      </button>
+    </div>
+  `;
+
+  row2.innerHTML = `
+    <div class="hidden lg:flex flex-wrap items-center gap-gutter-sm">
+      <button
+        id="speech-toggle-btn"
+        type="button"
+        data-action="toggle-speech"
+        aria-pressed="${isSpeaking}"
+        class="inline-flex items-center justify-center gap-gutter-sm min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md hover:opacity-95"
+      >
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">${isSpeaking ? 'pause' : 'play_arrow'}</span>
+        <span>${isSpeaking ? 'Pause reading' : state.speechStatus === 'paused' ? 'Resume reading' : 'Read page'}</span>
+        <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-on-secondary-container dark:bg-dark-secondary-container text-light-on-secondary dark:text-dark-on-secondary-container font-mono text-mono-sm">Space</kbd>
+      </button>
+
+      <button
+        type="button"
+        data-action="stop-speech"
+        class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">stop</span>
+        <span>Stop</span>
+      </button>
+
+      <button
+        type="button"
+        data-action="cycle-speed"
+        aria-label="Change speech speed, currently ${state.settings.speechRate}x"
+        class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md tabular-nums hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">speed</span>
+        <span>${state.settings.speechRate}x speed</span>
+      </button>
+
+      <div class="h-6 w-px bg-light-outline-variant dark:bg-dark-outline-variant" aria-hidden="true"></div>
+
+      <button
+        type="button"
+        data-action="next-heading"
+        class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg" aria-hidden="true">format_h2</span>
+        <span>Next heading</span>
+        <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">H</kbd>
+      </button>
+
+      <button
+        type="button"
+        data-action="toggle-ai-drawer"
+        aria-pressed="${state.aiDrawerOpen}"
+        class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">auto_awesome</span>
+        <span>${state.aiDrawerOpen ? 'Hide AI' : 'Show AI'}</span>
+        <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">A</kbd>
+      </button>
+    </div>
+
+    <div role="status" aria-live="polite" class="flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant max-w-full">
+      <span class="material-symbols-outlined text-light-secondary dark:text-dark-secondary text-title-lg shrink-0" aria-hidden="true">graphic_eq</span>
+      <span id="spoken-status-text" class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
+        ${escapeHtml(state.statusText)}
+      </span>
+    </div>
+  `;
+}
+
+export function renderReader(state) {
+  const reader = document.getElementById('reader-main');
+  const mainCol = document.getElementById('navi-main-col');
+  if (!reader || !mainCol) return;
+
+  const showReader = state.viewMode === 'reader' || state.viewMode === 'split';
+  reader.classList.toggle('hidden', !showReader);
+  reader.classList.toggle('navi-dyslexia-spacing', Boolean(state.settings.dyslexiaSpacing));
+
+  // Adjust column span based on AI drawer state on desktop
+  mainCol.className = `${
+    state.aiDrawerOpen ? 'lg:col-span-8' : 'lg:col-span-12'
+  } flex flex-col gap-gutter-md min-w-0 ${getZoomScaleClass(state.settings.zoom)}`;
+
+  if (!showReader) return;
+
+  const tab = getActiveTab(state);
+  const page = tab.page;
+
+  if (tab.loading) {
+    reader.innerHTML = `
+      <div class="flex flex-col items-center justify-center py-section gap-gutter-md text-center">
+        <span class="material-symbols-outlined text-display-lg text-light-secondary dark:text-dark-secondary animate-spin" aria-hidden="true">progress_activity</span>
+        <h1 class="font-headline text-headline-md">Loading accessible view...</h1>
+        <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          Extracting headings, article text, and image descriptions from ${escapeHtml(tab.url)}.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  if (tab.error) {
+    reader.innerHTML = `
+      <div class="rounded-lg bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">error</span>
+          <h1 class="font-headline text-headline-md">Unable to open this page</h1>
+        </div>
+        <p class="font-body text-body-md">${escapeHtml(tab.error)}</p>
+        <div class="flex flex-wrap gap-gutter-sm">
+          <button type="button" data-action="nav-reload" class="inline-flex items-center gap-gutter-xs min-h-11 px-gutter-md rounded-full bg-light-primary text-light-on-primary font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">refresh</span>
+            Try again
+          </button>
+          <button type="button" data-action="set-view-mode" data-mode="live" class="inline-flex items-center gap-gutter-xs min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-md">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">web</span>
+            Open in Live Web View
+          </button>
+          <button type="button" data-action="go-home" class="inline-flex items-center gap-gutter-xs min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-md">
+            Return to Navi Home
+          </button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const speakableIds = (page.speakableBlocks || []).map((b) => b.id);
+  const activeSpeakableBlockId = speakableIds[tab.activeParagraphIndex] || null;
+
+  const blocksHtml = (page.blocks || [])
+    .map((block) => {
+      if (block.type === 'heading') {
+        const sizeClass =
+          block.level <= 2
+            ? 'font-headline text-headline-md mt-gutter-sm'
+            : 'font-title text-title-lg mt-gutter-xs';
+        return `
+          <h${Math.min(4, Math.max(2, block.level))}
+            id="${escapeHtml(block.headingId || block.id)}"
+            tabindex="-1"
+            class="${sizeClass} text-light-on-surface dark:text-dark-on-surface flex items-center justify-between gap-gutter-sm group"
+          >
+            <span>${escapeHtml(block.text)}</span>
+            <button
+              type="button"
+              data-action="speak-from-heading"
+              data-block-index="${page.blocks.indexOf(block)}"
+              aria-label="Read aloud from ${escapeHtml(block.text)}"
+              class="opacity-70 group-hover:opacity-100 focus:opacity-100 inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-secondary dark:text-dark-secondary font-label text-label-sm"
+            >
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+              <span>Read</span>
+            </button>
+          </h${Math.min(4, Math.max(2, block.level))}>
+        `;
+      }
+
+      if (block.type === 'image') {
+        return `
+          <section aria-label="Article figure and AI image description" class="grid grid-cols-1 md:grid-cols-12 gap-gutter-md items-stretch my-gutter-xs">
+            <figure class="md:col-span-6 rounded-lg overflow-hidden border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-center min-h-[190px]">
+              <img
+                src="${escapeHtml(block.src)}"
+                alt="${escapeHtml(block.alt)}"
+                loading="lazy"
+                onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"
+                class="w-full h-56 object-cover"
+              >
+              <div style="display:none" class="flex-col items-center justify-center p-gutter-md text-center gap-gutter-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                <span class="material-symbols-outlined text-display-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">image</span>
+                <span class="font-label text-label-sm">${escapeHtml(block.caption || 'Figure')}</span>
+              </div>
+            </figure>
+
+            <article class="md:col-span-6 h-full rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm">
+              <header class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center gap-gutter-xs text-light-secondary dark:text-dark-secondary">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">image_search</span>
+                  <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">AI image description</h3>
+                </div>
+                <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(block.caption || 'Webpage image')}</p>
+              </header>
+              <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface text-pretty">
+                ${escapeHtml(block.aiDescription)}
+              </p>
+              <footer class="flex items-center gap-gutter-sm pt-gutter-xs">
+                <button
+                  type="button"
+                  data-action="speak-text"
+                  data-speak="${escapeHtml(block.aiDescription)}"
+                  class="inline-flex items-center gap-gutter-xs min-h-10 px-gutter-md py-gutter-xs rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md hover:opacity-95"
+                >
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">volume_up</span>
+                  <span>Read description</span>
+                </button>
+              </footer>
+            </article>
+          </section>
+        `;
+      }
+
+      const speakIdx = speakableIds.indexOf(block.id);
+      const isActive = block.id === activeSpeakableBlockId;
+      const inlineLinksHtml =
+        block.links && block.links.length > 0
+          ? `<div class="flex flex-wrap gap-gutter-xs pt-gutter-xs">
+              ${block.links
+                .slice(0, 4)
+                .map(
+                  (lnk) => `
+                  <button
+                    type="button"
+                    data-action="navigate-link"
+                    data-url="${escapeHtml(lnk.href)}"
+                    class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-secondary dark:text-dark-secondary border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+                  >
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">link</span>
+                    <span class="truncate max-w-[260px]">${escapeHtml(lnk.text)}</span>
+                  </button>`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+      if (isActive) {
+        return `
+          <div
+            id="${escapeHtml(block.id)}"
+            data-speak-index="${speakIdx}"
+            aria-current="step"
+            class="p-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border-2 border-light-primary dark:border-dark-primary flex flex-col gap-gutter-xs"
+          >
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <div class="flex items-center gap-gutter-xs">
+                <span class="material-symbols-outlined text-light-primary dark:text-dark-primary text-body-lg" aria-hidden="true">volume_up</span>
+                <span class="font-label text-label-sm text-light-primary dark:text-dark-primary">${
+                  state.speechStatus === 'speaking' ? 'Reading aloud now' : 'Selected paragraph'
+                }</span>
+              </div>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                ${speakIdx + 1} / ${speakableIds.length}
+              </span>
+            </div>
+            <p class="font-body text-body-lg text-light-on-surface dark:text-dark-on-surface text-pretty max-w-prose">
+              ${escapeHtml(block.text)}
+            </p>
+            ${inlineLinksHtml}
+          </div>
+        `;
+      }
+
+      return `
+        <div
+          id="${escapeHtml(block.id)}"
+          data-action="select-paragraph"
+          data-speak-index="${speakIdx}"
+          role="button"
+          tabindex="0"
+          aria-label="Read paragraph ${speakIdx + 1} aloud"
+          class="p-gutter-md rounded-md hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low border border-transparent hover:border-light-outline-variant dark:hover:border-dark-outline-variant cursor-pointer transition-colors duration-state-change"
+        >
+          <p class="font-body text-body-lg text-light-on-surface dark:text-dark-on-surface text-pretty max-w-prose ${
+            block.type === 'quote' ? 'border-l-4 border-light-secondary dark:border-dark-secondary pl-gutter-md italic' : ''
+          }">
+            ${block.type === 'list' ? '• ' : ''}${escapeHtml(block.text)}
+          </p>
+          ${inlineLinksHtml}
+        </div>
+      `;
+    })
+    .join('');
+
+  const quickDestinationsHtml = page.isHomePage
+    ? `
+      <section aria-label="Quick accessible destinations" class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+        ${QUICK_SITES.map(
+          (site) => `
+          <button
+            type="button"
+            data-action="navigate-link"
+            data-url="${escapeHtml(site.url)}"
+            class="text-left rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs hover:border-light-primary dark:hover:border-dark-primary transition-colors duration-state-change"
+          >
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">${escapeHtml(site.category)}</span>
+              <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(site.displayUrl)}</span>
+            </div>
+            <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(site.title)}</h3>
+            <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(site.description)}</p>
+          </button>`
+        ).join('')}
+      </section>
+    `
+    : '';
+
+  const pageLinksFooter =
+    !page.isHomePage && page.links && page.links.length > 0
+      ? `
+      <details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+        <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
+          Page links (${page.links.length}) • Select to navigate
+        </summary>
+        <div class="mt-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
+          ${page.links
+            .slice(0, 20)
+            .map(
+              (lnk) => `
+              <button
+                type="button"
+                data-action="navigate-link"
+                data-url="${escapeHtml(lnk.href)}"
+                class="text-left px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-secondary dark:text-dark-secondary hover:border-light-primary dark:hover:border-dark-primary truncate"
+              >
+                ${escapeHtml(lnk.text)}
+              </button>`
+            )
+            .join('')}
+        </div>
+      </details>
+    `
+      : '';
+
+  reader.innerHTML = `
+    <header class="flex flex-col gap-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant">
+      <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+        <span class="font-mono text-mono-sm uppercase text-light-secondary dark:text-dark-secondary">${escapeHtml(page.siteName || 'Reader view')}</span>
+        <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+          ${page.headings?.length || 0} headings • ${page.images?.length || 0} image(s) • ${speakableIds.length} spoken blocks
+        </span>
+      </div>
+      <h1 class="font-display text-display-lg-mobile sm:text-display-lg text-light-on-surface dark:text-dark-on-surface text-balance">
+        ${escapeHtml(page.title)}
+      </h1>
+      ${
+        page.byline
+          ? `<p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">${escapeHtml(page.byline)}</p>`
+          : ''
+      }
+    </header>
+
+    ${quickDestinationsHtml}
+    <div class="flex flex-col gap-gutter-md">
+      ${blocksHtml}
+    </div>
+    ${pageLinksFooter}
+  `;
+}
+
+export function renderAiDrawer(state) {
+  const panel = document.getElementById('ai-assistant-panel');
+  if (!panel) return;
+
+  const tab = getActiveTab(state);
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
+
+  if (!state.aiDrawerOpen) {
+    panel.className = 'hidden';
+    return;
+  }
+
+  if (isMobile) {
+    panel.className =
+      'fixed inset-x-0 bottom-[68px] top-16 z-40 overflow-y-auto rounded-t-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border-t-2 border-light-secondary dark:border-dark-secondary p-gutter-md flex flex-col gap-gutter-md shadow-xl';
+  } else {
+    panel.className =
+      'lg:col-span-4 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md lg:sticky lg:top-[132px] lg:max-h-[calc(100vh-150px)] lg:overflow-y-auto';
+  }
+
+  const bulletsHtml = (tab.summaryBullets || [])
+    .map((b) => `<li>${escapeHtml(b)}</li>`)
+    .join('');
+
+  const qaHtml = (tab.qaMessages || [])
+    .map((msg) => {
+      if (msg.role === 'user') {
+        return `
+          <div class="self-end max-w-[90%] rounded-lg bg-light-surface-container-highest dark:bg-dark-surface-container-highest px-gutter-md py-gutter-sm">
+            <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(msg.text)}</p>
+          </div>
+        `;
+      }
+      return `
+        <div class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between gap-gutter-xs">
+            <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Navi AI</span>
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(msg.citation || '')}</span>
+          </div>
+          <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface text-pretty whitespace-pre-line">${escapeHtml(msg.text)}</p>
+          <div class="pt-1">
+            <button type="button" data-action="speak-text" data-speak="${escapeHtml(msg.text)}" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-secondary dark:text-dark-secondary font-label text-label-sm hover:bg-light-surface-container">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+              <span>Read reply</span>
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const privacyLabel =
+    state.settings.aiProvider === 'local'
+      ? 'Privacy active • Local on-device AI'
+      : `Connected: ${state.settings.aiProvider} • Forms excluded`;
+
+  panel.innerHTML = `
+    <header class="flex items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
+      <div class="flex items-center gap-gutter-sm">
+        <span class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">auto_awesome</span>
+        </span>
+        <div>
+          <h2 class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">AI Assistant</h2>
+          <p class="font-label text-label-sm text-light-tertiary dark:text-dark-tertiary">${escapeHtml(privacyLabel)}</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-gutter-xs">
+        <kbd class="hidden lg:inline-block px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">A</kbd>
+        <button type="button" data-action="toggle-ai-drawer" aria-label="Close AI Assistant" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+        </button>
+      </div>
+    </header>
+
+    <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+      <header class="flex items-center justify-between gap-gutter-sm">
+        <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Page summary</h3>
+        <button type="button" data-action="speak-summary" aria-label="Read page summary aloud" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-secondary dark:text-dark-secondary font-label text-label-sm hover:bg-light-surface-container">
+          <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+          <span>Listen</span>
+        </button>
+      </header>
+      <ul class="flex flex-col gap-gutter-xs font-body text-body-md text-light-on-surface dark:text-dark-on-surface list-disc pl-gutter-md">
+        ${bulletsHtml}
+      </ul>
+    </article>
+
+    <div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Quick AI actions">
+      <button type="button" data-action="ai-quick" data-mode="explain" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container border border-light-secondary dark:border-dark-secondary font-label text-label-md hover:opacity-90">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">auto_awesome</span>
+        <span>Explain simply</span>
+      </button>
+      <button type="button" data-action="ai-quick" data-mode="headings" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container">
+        <span>List headings</span>
+      </button>
+      <button type="button" data-action="ai-quick" data-mode="terms" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container">
+        <span>Key terms</span>
+      </button>
+      <button type="button" data-action="ai-quick" data-mode="images" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container">
+        <span>Describe images</span>
+      </button>
+    </div>
+
+    <div id="qa-thread" class="flex flex-col gap-gutter-sm" aria-label="Questions and answers about this page">
+      ${qaHtml}
+    </div>
+
+    <form id="ai-ask-form" role="search" class="mt-auto pt-gutter-sm">
+      <div class="flex items-center min-h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline px-gutter-md gap-gutter-sm focus-within:border-light-secondary dark:focus-within:border-dark-secondary focus-within:ring-2 focus-within:ring-light-secondary dark:focus-within:ring-dark-secondary">
+        <input id="ai-question-input" type="search" aria-label="Ask Navi a question about this page" placeholder="Ask about this page..." class="flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none">
+        <button type="submit" aria-label="Send question to Navi AI" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary hover:opacity-90">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+        </button>
+      </div>
+    </form>
+  `;
+}
+
+export function renderMobileDock(state) {
+  const dock = document.getElementById('mobile-bottom-dock');
+  if (!dock) return;
+
+  const isSpeaking = state.speechStatus === 'speaking';
+  const item = (action, icon, label, active = false, extra = '') => `
+    <button
+      type="button"
+      data-action="${action}"
+      ${extra}
+      class="flex flex-col items-center justify-center min-h-12 px-2 py-1 rounded-md font-label text-label-sm ${
+        active
+          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+          : 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+      }"
+    >
+      <span class="material-symbols-outlined text-title-lg" aria-hidden="true">${icon}</span>
+      <span>${label}</span>
+    </button>
+  `;
+
+  dock.innerHTML = `
+    <div class="grid grid-cols-5 gap-1 items-center">
+      ${item('toggle-mic', state.isListening ? 'hearing' : 'mic', state.isListening ? 'Listening' : 'Speak', state.isListening)}
+      ${item('toggle-speech', isSpeaking ? 'pause' : 'play_arrow', isSpeaking ? 'Pause' : 'Read', isSpeaking)}
+      ${item('next-heading', 'format_h2', 'Heading')}
+      ${item('toggle-ai-drawer', 'auto_awesome', 'AI', state.aiDrawerOpen)}
+      ${item('open-modal', 'tab', `Tabs (${state.tabs.length})`, state.activeModal === 'tabs', 'data-modal="tabs"')}
+    </div>
+  `;
+}
+
+export function renderModal(state, voices = []) {
+  const layer = document.getElementById('navi-modal-layer');
+  if (!layer) return;
+
+  if (!state.activeModal) {
+    layer.classList.add('hidden');
+    layer.classList.remove('flex');
+    layer.innerHTML = '';
+    return;
+  }
+
+  layer.classList.remove('hidden');
+  layer.classList.add('flex');
+
+  let bodyHtml = '';
+  let title = '';
+
+  if (state.activeModal === 'voice') {
+    title = 'Speak or type a Navi command';
+    bodyHtml = `
+      <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+        Try commands like <code>"go to wikipedia.org"</code>, <code>"search solar eclipses"</code>, <code>"read page"</code>, <code>"next heading"</code>, <code>"summarize page"</code>, or <code>"dark mode"</code>.
+      </p>
+      <form id="voice-command-form" class="flex gap-gutter-sm">
+        <input id="voice-command-input" type="text" autofocus placeholder="Type a voice command..." class="flex-1 min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
+        <button type="submit" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">Run</button>
+      </form>
+      <div class="flex flex-wrap gap-gutter-xs">
+        ${['read page', 'next heading', 'summarize page', 'explain simply', 'describe images', 'go to en.wikipedia.org', 'dark mode']
+          .map(
+            (cmd) => `
+          <button type="button" data-action="run-voice-sample" data-command="${escapeHtml(cmd)}" class="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm">
+            "${escapeHtml(cmd)}"
+          </button>`
+          )
+          .join('')}
+      </div>
+    `;
+  } else if (state.activeModal === 'settings') {
+    title = 'Accessibility, Speech & Browser Settings';
+    const s = state.settings;
+    bodyHtml = `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md">Color theme</span>
+          <select id="set-theme" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+            <option value="light" ${s.theme === 'light' ? 'selected' : ''}>Warm High-Contrast Light</option>
+            <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>High-Contrast Dark</option>
+          </select>
+        </label>
+
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md">Text zoom</span>
+          <select id="set-zoom" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+            ${[100, 125, 150, 175, 200]
+              .map((z) => `<option value="${z}" ${s.zoom === z ? 'selected' : ''}>${z}%</option>`)
+              .join('')}
+          </select>
+        </label>
+
+        <label class="flex flex-col gap-1 sm:col-span-2">
+          <span class="font-label text-label-md">Speech voice</span>
+          <select id="set-voice" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+            <option value="">System Default Voice</option>
+            ${voices
+              .slice(0, 25)
+              .map(
+                (v) =>
+                  `<option value="${escapeHtml(v.voiceURI)}" ${s.voiceURI === v.voiceURI ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`
+              )
+              .join('')}
+          </select>
+        </label>
+
+        <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
+          <input id="set-dyslexia" type="checkbox" ${s.dyslexiaSpacing ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
+          <span class="font-body text-body-md">Dyslexia-friendly spacing</span>
+        </label>
+
+        <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
+          <input id="set-contrast-live" type="checkbox" ${s.highContrastLive ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
+          <span class="font-body text-body-md">High-contrast live web override</span>
+        </label>
+
+        <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
+          <input id="set-autoread" type="checkbox" ${s.autoReadOnLoad ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
+          <span class="font-body text-body-md">Auto-read page when opened</span>
+        </label>
+
+        <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
+          <input id="set-privacy" type="checkbox" ${s.privacyShield ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
+          <span class="font-body text-body-md">Privacy Tracker Shield</span>
+        </label>
+      </div>
+
+      <div class="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-sm">
+        <h3 class="font-title text-title-md">AI Assistant Provider</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm">Provider</span>
+            <select id="set-ai-provider" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+              <option value="local" ${s.aiProvider === 'local' ? 'selected' : ''}>Local On-Device AI (No API key needed)</option>
+              <option value="ollama" ${s.aiProvider === 'ollama' ? 'selected' : ''}>Ollama (Localhost LLM)</option>
+              <option value="gemini" ${s.aiProvider === 'gemini' ? 'selected' : ''}>Google Gemini API</option>
+              <option value="openai" ${s.aiProvider === 'openai' ? 'selected' : ''}>OpenAI-Compatible API</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm">Model (optional)</span>
+            <input id="set-ai-model" type="text" value="${escapeHtml(s.aiModel)}" placeholder="e.g. llama3.2 or gemini-2.5-flash" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm">API Key (if cloud provider)</span>
+            <input id="set-ai-key" type="password" value="${escapeHtml(s.aiApiKey)}" placeholder="Stored locally on device" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm">Custom Endpoint (optional)</span>
+            <input id="set-ai-endpoint" type="text" value="${escapeHtml(s.aiEndpoint)}" placeholder="http://127.0.0.1:11434" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+          </label>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-gutter-sm pt-gutter-sm">
+        <button type="button" data-action="close-modal" class="min-h-11 px-gutter-lg rounded-full border border-light-outline dark:border-dark-outline font-label text-label-md">Cancel</button>
+        <button type="button" data-action="save-settings" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">Save preferences</button>
+      </div>
+    `;
+  } else if (state.activeModal === 'bookmarks') {
+    title = `Bookmarks (${state.bookmarks.length})`;
+    bodyHtml = state.bookmarks.length
+      ? `<div class="flex flex-col gap-gutter-xs max-h-[55vh] overflow-y-auto">
+          ${state.bookmarks
+            .map(
+              (b) => `
+            <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant">
+              <button type="button" data-action="navigate-link" data-url="${escapeHtml(b.url)}" class="flex-1 text-left min-w-0">
+                <div class="font-title text-title-md truncate">${escapeHtml(b.title)}</div>
+                <div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">${escapeHtml(b.url)}</div>
+              </button>
+              <button type="button" data-action="remove-bookmark" data-url="${escapeHtml(b.url)}" aria-label="Delete bookmark ${escapeHtml(b.title)}" class="w-10 h-10 rounded-full hover:bg-light-error-container text-light-error flex items-center justify-center">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">delete</span>
+              </button>
+            </div>`
+            )
+            .join('')}
+        </div>`
+      : `<p class="font-body text-body-md">No bookmarks saved yet. Select the bookmark button in the toolbar to save any webpage.</p>`;
+  } else if (state.activeModal === 'history') {
+    title = `Recent History (${state.historyEntries.length})`;
+    bodyHtml = state.historyEntries.length
+      ? `<div class="flex flex-col gap-gutter-xs max-h-[55vh] overflow-y-auto">
+          ${state.historyEntries
+            .slice(0, 30)
+            .map(
+              (h) => `
+            <button type="button" data-action="navigate-link" data-url="${escapeHtml(h.url)}" class="text-left p-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary">
+              <div class="font-title text-title-md truncate">${escapeHtml(h.title)}</div>
+              <div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">${escapeHtml(h.url)}</div>
+            </button>`
+            )
+            .join('')}
+        </div>`
+      : `<p class="font-body text-body-md">No browsing history recorded in this session yet.</p>`;
+  } else if (state.activeModal === 'tabs') {
+    title = `Open Tabs (${state.tabs.length})`;
+    bodyHtml = `
+      <div class="flex flex-col gap-gutter-xs max-h-[55vh] overflow-y-auto">
+        ${state.tabs
+          .map(
+            (t) => `
+          <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md ${
+            t.id === state.activeTabId
+              ? 'bg-light-surface-container dark:bg-dark-surface-container border-2 border-light-primary dark:border-dark-primary'
+              : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant'
+          }">
+            <button type="button" data-action="switch-tab" data-tab-id="${escapeHtml(t.id)}" class="flex-1 text-left min-w-0">
+              <div class="font-title text-title-md truncate">${escapeHtml(t.title)}</div>
+              <div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">${escapeHtml(t.url)}</div>
+            </button>
+            ${
+              state.tabs.length > 1
+                ? `<button type="button" data-action="close-tab" data-tab-id="${escapeHtml(t.id)}" aria-label="Close ${escapeHtml(t.title)}" class="w-10 h-10 rounded-full flex items-center justify-center">
+                    <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
+                  </button>`
+                : ''
+            }
+          </div>`
+          )
+          .join('')}
+      </div>
+      <div class="flex gap-gutter-sm pt-gutter-sm">
+        <button type="button" data-action="new-tab" class="flex-1 min-h-11 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">
+          + Open new tab
+        </button>
+      </div>
+    `;
+  }
+
+  layer.innerHTML = `
+    <div class="w-full max-w-2xl rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md shadow-2xl">
+      <header class="flex items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
+        <h2 class="font-headline text-headline-md">${escapeHtml(title)}</h2>
+        <button type="button" data-action="close-modal" aria-label="Close dialog" class="inline-flex items-center justify-center w-10 h-10 rounded-full hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">close</span>
+        </button>
+      </header>
+      ${bodyHtml}
+    </div>
+  `;
+}

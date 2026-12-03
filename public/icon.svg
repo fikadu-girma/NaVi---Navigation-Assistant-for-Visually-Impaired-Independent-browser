@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Navi Browser Logo">
+  <rect width="128" height="128" rx="32" fill="#780026"/>
+  <circle cx="64" cy="64" r="36" fill="none" stroke="#FFF8F7" stroke-width="8"/>
+  <polygon points="64,34 76,64 64,94 52,64" fill="#8FDFFF"/>
+  <circle cx="64" cy="64" r="7" fill="#780026"/>
+</svg>

@@ -1,0 +1,17 @@
+{
+  "name": "Navi Browser — Browse Beyond Sight",
+  "short_name": "Navi",
+  "description": "AI-powered accessible web browser for desktop and mobile devices.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FFF8F7",
+  "theme_color": "#780026",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
