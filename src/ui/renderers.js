@@ -664,39 +664,169 @@ export function renderReader(state) {
     `
     : '';
 
-  const pageLinksFooter =
-    !page.isHomePage && page.links && page.links.length > 0
-      ? `
-      <details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
-        <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
-          Page links (${page.links.length}) • Select to navigate
-        </summary>
-        <div class="mt-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
-          ${page.links
-            .slice(0, 20)
-            .map(
-              (lnk) => `
-              <button
-                type="button"
-                data-action="navigate-link"
-                data-url="${escapeHtml(lnk.href)}"
-                class="text-left px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-secondary dark:text-dark-secondary hover:border-light-primary dark:hover:border-dark-primary truncate"
-              >
-                ${escapeHtml(lnk.text)}
-              </button>`
-            )
-            .join('')}
+  const buttons = page.buttons || [];
+  const icons = page.icons || [];
+  const forms = page.forms || [];
+  const links = page.links || [];
+  const images = page.images || [];
+  const overview = page.siteOverview || {
+    summaryLine: page.byline || page.title,
+    inventoryLine: `${page.headings?.length || 0} headings, ${buttons.length} buttons, ${links.length} links, ${images.length} images, ${icons.length} icons`,
+  };
+
+  const siteOverviewCardHtml = !page.isHomePage
+    ? `
+      <section aria-label="Website overview and voice controls" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-xs text-light-secondary dark:text-dark-secondary">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">summarize</span>
+            <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Website overview</h2>
+          </div>
+          <div class="flex flex-wrap gap-gutter-xs">
+            <button type="button" data-action="speak-directory" data-kind="overview" class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm hover:opacity-95">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+              <span>Hear overview</span>
+            </button>
+            <button type="button" data-action="speak-directory" data-kind="everything" class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm hover:opacity-95">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">record_voice_over</span>
+              <span>Read everything</span>
+            </button>
+          </div>
         </div>
-      </details>
+        <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(overview.summaryLine)}</p>
+        <p class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(overview.inventoryLine)}</p>
+        <div class="flex flex-wrap gap-gutter-xs pt-gutter-xs" role="group" aria-label="Read website elements aloud">
+          <button type="button" data-action="speak-directory" data-kind="buttons" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
+            Read buttons (${buttons.length})
+          </button>
+          <button type="button" data-action="speak-directory" data-kind="links" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
+            Read links (${links.length})
+          </button>
+          <button type="button" data-action="speak-directory" data-kind="images" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
+            Read images &amp; icons (${images.length + icons.length})
+          </button>
+          ${
+            forms.length > 0
+              ? `<button type="button" data-action="speak-directory" data-kind="forms" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
+                  Read forms (${forms.length})
+                </button>`
+              : ''
+          }
+        </div>
+      </section>
+    `
+    : '';
+
+  const siteSearchForms = forms.filter((f) => f.isSearch);
+  const siteSearchHtml =
+    !page.isHomePage && siteSearchForms.length > 0
+      ? `
+      <form id="site-search-form" data-action-url="${escapeHtml(siteSearchForms[0].action)}" data-param="${escapeHtml(siteSearchForms[0].inputs[0]?.name || 'q')}" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-wrap items-center gap-gutter-sm">
+        <span class="material-symbols-outlined text-light-secondary dark:text-dark-secondary text-title-lg" aria-hidden="true">search</span>
+        <input id="site-search-input" type="search" aria-label="Search inside ${escapeHtml(page.siteName)}" placeholder="Search inside ${escapeHtml(page.siteName)} (or say 'search this site for ...')" class="flex-1 min-w-[180px] min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
+        <button type="submit" class="min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md">Search site</button>
+      </form>
     `
       : '';
+
+  const pageInteractiveFooter = !page.isHomePage
+    ? `
+      <section aria-label="Organized website directory" class="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+        ${
+          buttons.length > 0
+            ? `<details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
+                  Buttons &amp; controls (${buttons.length}) • Click or say "click &lt;name&gt;"
+                </summary>
+                <div class="mt-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
+                  ${buttons
+                    .slice(0, 30)
+                    .map(
+                      (btn, idx) => `
+                    <button
+                      type="button"
+                      data-action="activate-page-button"
+                      data-btn-id="${escapeHtml(btn.id)}"
+                      data-btn-label="${escapeHtml(btn.label)}"
+                      data-url="${escapeHtml(btn.href || '')}"
+                      class="text-left px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary flex items-center justify-between gap-gutter-xs"
+                    >
+                      <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">${idx + 1}. ${escapeHtml(btn.label)}</span>
+                      <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">${escapeHtml(btn.region)}</span>
+                    </button>`
+                    )
+                    .join('')}
+                </div>
+              </details>`
+            : ''
+        }
+
+        ${
+          links.length > 0
+            ? `<details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
+                  Pages &amp; links (${links.length}) • Click or say "open &lt;page name&gt;"
+                </summary>
+                <div class="mt-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
+                  ${links
+                    .slice(0, 40)
+                    .map(
+                      (lnk, idx) => `
+                    <button
+                      type="button"
+                      data-action="navigate-link"
+                      data-url="${escapeHtml(lnk.href)}"
+                      class="text-left px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary flex items-center justify-between gap-gutter-xs"
+                    >
+                      <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary truncate">${idx + 1}. ${escapeHtml(lnk.text)}</span>
+                      <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">${escapeHtml(lnk.region || 'Page')}</span>
+                    </button>`
+                    )
+                    .join('')}
+                </div>
+              </details>`
+            : ''
+        }
+
+        ${
+          images.length > 0 || icons.length > 0
+            ? `<details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
+                  Images (${images.length}) &amp; UI Icons (${icons.length})
+                </summary>
+                <div class="mt-gutter-md flex flex-col gap-gutter-xs">
+                  ${images
+                    .map(
+                      (img, idx) => `
+                    <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
+                      <span class="font-body text-body-sm"><strong>Image ${idx + 1}:</strong> ${escapeHtml(img.aiDescription)}</span>
+                      <button type="button" data-action="speak-text" data-speak="${escapeHtml(img.aiDescription)}" class="shrink-0 px-gutter-sm py-1 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm">Listen</button>
+                    </div>`
+                    )
+                    .join('')}
+                  ${icons
+                    .map(
+                      (ic, idx) => `
+                    <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
+                      <span class="font-body text-body-sm"><strong>Icon ${idx + 1}:</strong> ${escapeHtml(ic.label)} (${escapeHtml(ic.region)})</span>
+                      <button type="button" data-action="speak-text" data-speak="${escapeHtml(ic.label)} icon in ${escapeHtml(ic.region)}" class="shrink-0 px-gutter-sm py-1 rounded-full bg-light-surface-container font-label text-label-sm">Listen</button>
+                    </div>`
+                    )
+                    .join('')}
+                </div>
+              </details>`
+            : ''
+        }
+      </section>
+    `
+    : '';
 
   reader.innerHTML = `
     <header class="flex flex-col gap-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant">
       <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
         <span class="font-mono text-mono-sm uppercase text-light-secondary dark:text-dark-secondary">${escapeHtml(page.siteName || 'Reader view')}</span>
         <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-          ${page.headings?.length || 0} headings • ${page.images?.length || 0} image(s) • ${speakableIds.length} spoken blocks
+          ${page.headings?.length || 0} headings • ${buttons.length} buttons • ${links.length} links • ${images.length + icons.length} media/icons
         </span>
       </div>
       <h1 class="font-display text-display-lg-mobile sm:text-display-lg text-light-on-surface dark:text-dark-on-surface text-balance">
@@ -709,11 +839,13 @@ export function renderReader(state) {
       }
     </header>
 
+    ${siteOverviewCardHtml}
+    ${siteSearchHtml}
     ${quickDestinationsHtml}
     <div class="flex flex-col gap-gutter-md">
       ${blocksHtml}
     </div>
-    ${pageLinksFooter}
+    ${pageInteractiveFooter}
   `;
 }
 
@@ -889,14 +1021,23 @@ export function renderModal(state, voices = []) {
     title = 'Speak or type a Navi command';
     bodyHtml = `
       <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-        Try commands like <code>"go to wikipedia.org"</code>, <code>"search solar eclipses"</code>, <code>"read page"</code>, <code>"next heading"</code>, <code>"summarize page"</code>, or <code>"dark mode"</code>.
+        Try commands like <code>"open &lt;page or link name&gt;"</code>, <code>"click &lt;button&gt;"</code>, <code>"read overview"</code>, <code>"read buttons"</code>, <code>"read links"</code>, <code>"read images and icons"</code>, or <code>"go to wikipedia.org"</code>.
       </p>
       <form id="voice-command-form" class="flex gap-gutter-sm">
         <input id="voice-command-input" type="text" autofocus placeholder="Type a voice command..." class="flex-1 min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
         <button type="submit" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">Run</button>
       </form>
       <div class="flex flex-wrap gap-gutter-xs">
-        ${['read page', 'next heading', 'summarize page', 'explain simply', 'describe images', 'go to en.wikipedia.org', 'dark mode']
+        ${[
+          'read overview',
+          'read buttons',
+          'read links',
+          'read images and icons',
+          'read everything',
+          'open link 1',
+          'male voice',
+          'british accent',
+        ]
           .map(
             (cmd) => `
           <button type="button" data-action="run-voice-sample" data-command="${escapeHtml(cmd)}" class="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm">

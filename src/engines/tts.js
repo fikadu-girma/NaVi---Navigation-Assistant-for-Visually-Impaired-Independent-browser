@@ -262,6 +262,40 @@ export class NaviTTSEngine {
     return true;
   }
 
+  speakThenPlay(introText, startIndex = 0) {
+    if (!introText) {
+      return this.play(startIndex);
+    }
+    if (!this.isSupported) {
+      return this.play(startIndex);
+    }
+    this._sessionToken += 1;
+    const token = this._sessionToken;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(introText);
+    this._configureUtterance(utterance);
+
+    this.status = 'speaking';
+    this.onStateChange('speaking', startIndex);
+
+    utterance.onend = () => {
+      if (token !== this._sessionToken || this.status !== 'speaking') return;
+      if (this.blocks.length > 0) {
+        this._speakFrom(startIndex);
+      } else {
+        this.status = 'idle';
+        this.onStateChange('idle', 0);
+      }
+    };
+    utterance.onerror = () => {
+      if (token !== this._sessionToken) return;
+      this.status = 'idle';
+      this.onStateChange('idle', this.currentIndex);
+    };
+    window.speechSynthesis.speak(utterance);
+    return true;
+  }
+
   pause() {
     if (this.status !== 'speaking') return;
     this._sessionToken += 1;

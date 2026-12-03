@@ -1,7 +1,7 @@
 import './styles/main.css';
 import { normalizeUrlInput } from '../shared/extractor.js';
 import { buildHomePage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
-import { parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
+import { buildElementDirectorySpeech, matchPageElement, parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
 import { platformBridge } from './platform/bridge.js';
 import {
   describeResolvedVoice,
@@ -274,7 +274,7 @@ function renderLiveWebviewSection() {
   }
 }
 
-async function navigateTo(rawInput, { pushHistory = true } = {}) {
+async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {}) {
   const tab = getActiveTab(state);
   const parsed = normalizeUrlInput(rawInput);
 
@@ -321,6 +321,9 @@ async function navigateTo(rawInput, { pushHistory = true } = {}) {
     syncTtsToActiveTab();
     state.statusText = `Found ${page.searchResults.length} results for ${parsed.query}`;
     renderAll();
+    if (autoSpeak ?? state.settings.autoReadOnLoad) {
+      tts.speakThenPlay(page.siteOverview?.spokenBriefing || '', 0);
+    }
     return;
   }
 
@@ -363,11 +366,12 @@ async function navigateTo(rawInput, { pushHistory = true } = {}) {
   persistState();
 
   syncTtsToActiveTab();
-  state.statusText = `Loaded ${tab.title} • ${res.page.headings?.length || 0} headings`;
+  state.statusText = `Loaded ${tab.title} • ${res.page.headings?.length || 0} headings • ${res.page.buttons?.length || 0} buttons • ${res.page.links?.length || 0} links`;
   renderAll();
 
-  if (state.settings.autoReadOnLoad && res.page.speakableBlocks?.length > 0) {
-    tts.play(0);
+  if (autoSpeak ?? state.settings.autoReadOnLoad) {
+    const briefing = res.page.siteOverview?.spokenBriefing || `Opened ${tab.title}.`;
+    tts.speakThenPlay(briefing, 0);
   }
 }
 
@@ -463,13 +467,119 @@ async function handleAiAction(mode, customQuestion = '') {
   }
 }
 
+function speakDirectory(kind) {
+  const tab = getActiveTab(state);
+  const text = buildElementDirectorySpeech(tab.page, kind);
+  state.statusText = text.slice(0, 100) + (text.length > 100 ? '...' : '');
+  renderToolbar(state);
+  tts.speakOneShot(text);
+}
+
+async function activatePageButton({ btnId = '', label = '', href = '' }) {
+  if (href) {
+    await navigateTo(href, { autoSpeak: true });
+    return;
+  }
+  if (/search/i.test(label)) {
+    const siteSearchInput = document.getElementById('site-search-input');
+    if (siteSearchInput) {
+      siteSearchInput.focus();
+      tts.speakOneShot(`Focused search box on this website. Type your query or say search this site for.`);
+      return;
+    }
+  }
+  if (webviewEl && platformBridge.isDesktopElectron) {
+    try {
+      webviewEl.send('navi:click-element', { btnId, label });
+      state.statusText = `Activated button: ${label}`;
+      renderToolbar(state);
+      tts.speakOneShot(`Clicked ${label}.`);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  state.statusText = `Button "${label}" detected. Switch to Live web view to interact with dynamic controls.`;
+  renderToolbar(state);
+  tts.speakOneShot(`Button ${label}. Switch to Live web view to activate dynamic scripts.`);
+}
+
+async function runSiteSearch(query) {
+  const tab = getActiveTab(state);
+  const forms = (tab.page?.forms || []).filter((f) => f.isSearch);
+  if (forms.length > 0 && forms[0].action && forms[0].method === 'GET') {
+    try {
+      const target = new URL(forms[0].action);
+      const paramName = forms[0].inputs?.[0]?.name || 'q';
+      target.searchParams.set(paramName, query);
+      await navigateTo(target.toString(), { autoSpeak: true });
+      return;
+    } catch {
+      // fall through to domain-scoped web search
+    }
+  }
+  let host = '';
+  try {
+    host = new URL(tab.url).hostname;
+  } catch {
+    host = '';
+  }
+  await navigateTo(host ? `site:${host} ${query}` : query, { autoSpeak: true });
+}
+
 async function handleVoiceTranscript(transcript) {
   const cmd = parseVoiceCommand(transcript);
+  const tab = getActiveTab(state);
   state.statusText = `Heard "${transcript}"`;
 
   switch (cmd.intent) {
     case 'navigate':
-      await navigateTo(cmd.target);
+      await navigateTo(cmd.target, { autoSpeak: true });
+      break;
+    case 'open_on_page': {
+      const match = matchPageElement(tab.page, cmd.target);
+      if (match?.kind === 'link') {
+        tts.speakOneShot(`Opening ${match.item.text}`);
+        await navigateTo(match.item.href, { autoSpeak: true });
+      } else if (match?.kind === 'button') {
+        await activatePageButton({
+          btnId: match.item.id,
+          label: match.item.label,
+          href: match.item.href,
+        });
+      } else if (match?.kind === 'heading') {
+        const headingEl = document.getElementById(match.item.id);
+        if (headingEl) {
+          headingEl.focus();
+          headingEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        const blocks = tab.page.blocks || [];
+        const speakable = tab.page.speakableBlocks || [];
+        const nextPara = blocks.slice(match.item.blockIndex + 1).find((b) => speakable.includes(b));
+        const startIdx = nextPara ? speakable.indexOf(nextPara) : 0;
+        tts.speakThenPlay(`Section ${match.item.text}.`, startIdx);
+      } else {
+        await navigateTo(cmd.target, { autoSpeak: true });
+      }
+      break;
+    }
+    case 'site_search':
+      await runSiteSearch(cmd.query);
+      break;
+    case 'read_overview':
+      speakDirectory('overview');
+      break;
+    case 'read_buttons':
+      speakDirectory('buttons');
+      break;
+    case 'read_links':
+      speakDirectory('links');
+      break;
+    case 'read_forms':
+      speakDirectory('forms');
+      break;
+    case 'read_everything':
+      speakDirectory('everything');
       break;
     case 'back':
       triggerHistory(-1);
@@ -737,6 +847,15 @@ function wireEventDelegation() {
       state.activeModal = null;
       renderModal(state, tts.getVoices());
       handleVoiceTranscript(cmd);
+      return;
+    }
+
+    if (e.target.id === 'site-search-form') {
+      e.preventDefault();
+      const input = document.getElementById('site-search-input');
+      const q = (input?.value || '').trim();
+      if (!q) return;
+      runSiteSearch(q);
     }
   });
 
@@ -835,6 +954,16 @@ function wireEventDelegation() {
         break;
       case 'speak-summary':
         tts.speakOneShot((tab.summaryBullets || []).join(' '));
+        break;
+      case 'speak-directory':
+        speakDirectory(actionEl.dataset.kind || 'overview');
+        break;
+      case 'activate-page-button':
+        activatePageButton({
+          btnId: actionEl.dataset.btnId || '',
+          label: actionEl.dataset.btnLabel || '',
+          href: actionEl.dataset.url || '',
+        });
         break;
       case 'ai-quick':
         handleAiAction(actionEl.dataset.mode);

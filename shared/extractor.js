@@ -1,11 +1,59 @@
 /**
- * Semantic HTML -> Accessible Reader Model extractor.
- * Works both in Node (via linkedom + @mozilla/readability) and in browser DOM.
+ * Deep Semantic HTML -> Accessible Browser Model extractor.
+ * Analyzes headings, paragraphs, lists, tables, buttons, forms/inputs,
+ * navigation/content links, images, and UI icons for blind and visually impaired users.
  */
 
 const TRACKING_PARAMS = [
   'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
   'fbclid', 'gclid', 'mc_cid', 'mc_eid', 'ref_src', 'igshid',
+];
+
+const ICON_CLASS_HINTS = [
+  ['search', 'Search'],
+  ['magnif', 'Search'],
+  ['menu', 'Menu'],
+  ['hamburger', 'Menu'],
+  ['bars', 'Menu'],
+  ['close', 'Close'],
+  ['times', 'Close'],
+  ['home', 'Home'],
+  ['user', 'Account'],
+  ['profile', 'Account'],
+  ['login', 'Sign in'],
+  ['cart', 'Shopping cart'],
+  ['bag', 'Shopping bag'],
+  ['bell', 'Notifications'],
+  ['notif', 'Notifications'],
+  ['setting', 'Settings'],
+  ['gear', 'Settings'],
+  ['cog', 'Settings'],
+  ['share', 'Share'],
+  ['heart', 'Favorite'],
+  ['star', 'Bookmark'],
+  ['bookmark', 'Bookmark'],
+  ['play', 'Play'],
+  ['pause', 'Pause'],
+  ['volume', 'Audio'],
+  ['mic', 'Microphone'],
+  ['download', 'Download'],
+  ['upload', 'Upload'],
+  ['arrow-left', 'Back'],
+  ['arrow-right', 'Next'],
+  ['chevron-left', 'Previous'],
+  ['chevron-right', 'Next'],
+  ['chevron-down', 'Expand'],
+  ['plus', 'Add'],
+  ['minus', 'Remove'],
+  ['trash', 'Delete'],
+  ['edit', 'Edit'],
+  ['mail', 'Email'],
+  ['phone', 'Phone'],
+  ['globe', 'Language'],
+  ['lang', 'Language'],
+  ['lock', 'Security'],
+  ['info', 'Information'],
+  ['help', 'Help'],
 ];
 
 export function stripTrackingParams(rawUrl) {
@@ -30,7 +78,6 @@ export function normalizeUrlInput(input) {
     return { type: 'url', url: stripTrackingParams(trimmed) };
   }
 
-  // Detect domain-like inputs (e.g. "wikipedia.org", "localhost:3000", "en.wikipedia.org/wiki/Sound")
   const looksLikeDomain =
     !/\s/.test(trimmed) &&
     (/^localhost(:\d+)?(\/.*)?$/i.test(trimmed) ||
@@ -56,26 +103,82 @@ function resolveUrl(href, baseUrl) {
   }
 }
 
-function synthesizeImageDescription(imgEl, baseUrl, figureCaption) {
+function getElementRegion(el) {
+  if (!el || !el.closest) return 'Page';
+  if (el.closest('header, [role="banner"]')) return 'Header';
+  if (el.closest('nav, [role="navigation"]')) return 'Navigation';
+  if (el.closest('main, article, [role="main"]')) return 'Main content';
+  if (el.closest('aside, [role="complementary"]')) return 'Sidebar';
+  if (el.closest('footer, [role="contentinfo"]')) return 'Footer';
+  return 'Page';
+}
+
+function inferIconMeaning(el) {
+  if (!el) return '';
+  const aria = cleanText(el.getAttribute?.('aria-label') || '');
+  if (aria) return aria;
+  const title = cleanText(el.getAttribute?.('title') || '');
+  if (title) return title;
+
+  // Check SVG <title>
+  if (el.tagName?.toLowerCase() === 'svg' || el.querySelector) {
+    const svgTitle = cleanText(el.querySelector?.('title')?.textContent || '');
+    if (svgTitle) return svgTitle;
+  }
+
+  const classStr = String(el.getAttribute?.('class') || el.className || '').toLowerCase();
+  const idStr = String(el.getAttribute?.('id') || '').toLowerCase();
+  const combined = `${classStr} ${idStr}`;
+
+  // Material Symbols / Material Icons often store ligature name as textContent (e.g. "search", "arrow_forward")
+  if (combined.includes('material-icons') || combined.includes('material-symbols')) {
+    const ligature = cleanText(el.textContent).replace(/_/g, ' ');
+    if (ligature) return ligature.charAt(0).toUpperCase() + ligature.slice(1);
+  }
+
+  for (const [token, label] of ICON_CLASS_HINTS) {
+    if (combined.includes(token)) return label;
+  }
+
+  return '';
+}
+
+function resolveControlLabel(el) {
+  const aria = cleanText(el.getAttribute?.('aria-label') || '');
+  if (aria) return aria;
+
+  const title = cleanText(el.getAttribute?.('title') || '');
+  const text = cleanText(el.textContent || '');
+  if (text && text.length <= 100) return text;
+  if (title) return title;
+
+  const value = cleanText(el.getAttribute?.('value') || '');
+  if (value) return value;
+
+  const nestedImg = el.querySelector?.('img');
+  if (nestedImg) {
+    const imgAlt = cleanText(nestedImg.getAttribute?.('alt') || nestedImg.getAttribute?.('title') || '');
+    if (imgAlt) return imgAlt;
+  }
+
+  const nestedIcon = el.querySelector?.('svg, span, i');
+  const iconMeaning = inferIconMeaning(nestedIcon) || inferIconMeaning(el);
+  if (iconMeaning) return iconMeaning;
+
+  return '';
+}
+
+function synthesizeImageDescription(imgEl, baseUrl, figureCaption, surroundingText = '') {
   const alt = cleanText(imgEl.getAttribute?.('alt') || imgEl.alt || '');
   const title = cleanText(imgEl.getAttribute?.('title') || imgEl.title || '');
   const ariaLabel = cleanText(imgEl.getAttribute?.('aria-label') || '');
   const src = resolveUrl(imgEl.getAttribute?.('src') || imgEl.src || '', baseUrl);
 
-  if (alt && alt.length > 8) {
-    return alt;
-  }
-  if (ariaLabel && ariaLabel.length > 8) {
-    return ariaLabel;
-  }
-  if (figureCaption && figureCaption.length > 8) {
-    return figureCaption;
-  }
-  if (title && title.length > 5) {
-    return `Image titled: ${title}`;
-  }
+  if (alt && alt.length > 4) return alt;
+  if (ariaLabel && ariaLabel.length > 4) return ariaLabel;
+  if (figureCaption && figureCaption.length > 4) return figureCaption;
+  if (title && title.length > 4) return `Image titled: ${title}`;
 
-  // Derive readable label from image filename if no alt text was provided by the author
   try {
     const pathname = new URL(src).pathname;
     const filename = pathname.split('/').pop() || '';
@@ -85,17 +188,19 @@ function synthesizeImageDescription(imgEl, baseUrl, figureCaption) {
       .replace(/\b\d{3,4}px\b/gi, '')
       .trim();
     if (cleaned && cleaned.length > 3 && !/^(img|image|photo|dsc|pxl|\d+)$/i.test(cleaned)) {
-      return `Webpage image without author alt text. Filename suggests: ${cleaned}.`;
+      return `Webpage image (${cleaned})${surroundingText ? ` near "${surroundingText.slice(0, 70)}"` : ''}.`;
     }
   } catch {
     // ignore URL parse error
   }
 
-  return 'Webpage image with no alt description provided by the site.';
+  return surroundingText
+    ? `Webpage image accompanying: ${surroundingText.slice(0, 90)}.`
+    : 'Webpage image with no alt description provided by the site.';
 }
 
 /**
- * Extract structured accessible content from a Document object.
+ * Extract structured accessible content, buttons, links, forms, images, and icons from a Document.
  */
 export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
   const titleFromDoc =
@@ -118,7 +223,6 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
     cleanText(doc.querySelector('meta[property="og:description"]')?.getAttribute('content')) ||
     '';
 
-  // Run Readability on a cloned document if available so we preserve original DOM links/images too
   let article = null;
   if (ReadabilityClass) {
     try {
@@ -130,7 +234,6 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
     }
   }
 
-  // Pick root container for semantic walking
   const contentRoot =
     doc.querySelector('main, article, [role="main"], #mw-content-text, #content, .post-content') ||
     doc.body ||
@@ -139,9 +242,15 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
   const blocks = [];
   const headings = [];
   const images = [];
+  const icons = [];
   const links = [];
+  const buttons = [];
+  const forms = [];
   const seenText = new Set();
   const seenImgSrc = new Set();
+  const seenIconLabels = new Set();
+  const seenLinkHref = new Set();
+  const seenButtonKeys = new Set();
   let currentSection = titleFromDoc;
 
   const isHidden = (el) => {
@@ -151,41 +260,118 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
     return style.includes('display:none') || style.includes('visibility:hidden');
   };
 
-  // Extract landmarks
+  // 1. Landmarks
   const landmarks = [];
   const landmarkNodes = doc.querySelectorAll(
     'main, nav, header, footer, aside, [role="main"], [role="navigation"], [role="search"], [role="banner"], [role="contentinfo"]'
   );
   for (const lm of landmarkNodes) {
-    if (landmarks.length >= 12) break;
+    if (landmarks.length >= 16) break;
     const role = lm.getAttribute('role') || lm.tagName.toLowerCase();
     const label = cleanText(lm.getAttribute('aria-label') || '');
     landmarks.push({ role, label: label || role });
   }
 
-  // Collect useful links from the content area
-  const linkNodes = contentRoot ? contentRoot.querySelectorAll('a[href]') : [];
-  for (const a of linkNodes) {
-    if (links.length >= 60) break;
-    const href = resolveUrl(a.getAttribute('href'), pageUrl);
-    const text = cleanText(a.textContent);
-    if (!href || !text || text.length < 2) continue;
-    if (href.startsWith('javascript:') || href.startsWith('#')) continue;
-    if (!links.some((l) => l.href === href)) {
-      links.push({ text: text.slice(0, 120), href });
+  // 2. Every button and interactive control across the entire website
+  const buttonNodes = doc.querySelectorAll(
+    'button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], summary, [role="tab"], [role="menuitem"]'
+  );
+  for (const btn of buttonNodes) {
+    if (buttons.length >= 60) break;
+    if (isHidden(btn)) continue;
+    const label = resolveControlLabel(btn);
+    if (!label) continue;
+    const region = getElementRegion(btn);
+    const key = `${region}:${label.toLowerCase()}`;
+    if (seenButtonKeys.has(key)) continue;
+    seenButtonKeys.add(key);
+
+    const parentLink = btn.closest ? btn.closest('a[href]') : null;
+    const rawHref = btn.getAttribute?.('formaction') || btn.getAttribute?.('data-href') || parentLink?.getAttribute?.('href') || '';
+    const href = rawHref && !rawHref.startsWith('javascript:') ? resolveUrl(rawHref, pageUrl) : '';
+    const nestedIcon = btn.querySelector?.('svg, span, i');
+    const iconHint = inferIconMeaning(nestedIcon) || '';
+
+    buttons.push({
+      id: `btn-${buttons.length + 1}`,
+      index: buttons.length + 1,
+      label: label.slice(0, 100),
+      region,
+      iconHint,
+      href,
+      type: btn.getAttribute?.('type') || btn.tagName.toLowerCase(),
+    });
+  }
+
+  // 3. Forms and input fields (search bars, text boxes, selects)
+  const formNodes = doc.querySelectorAll('form');
+  for (const form of formNodes) {
+    if (forms.length >= 12) break;
+    const action = resolveUrl(form.getAttribute?.('action') || pageUrl, pageUrl);
+    const method = (form.getAttribute?.('method') || 'get').toUpperCase();
+    const inputs = [];
+    for (const inp of form.querySelectorAll('input, textarea, select')) {
+      const type = (inp.getAttribute?.('type') || inp.tagName.toLowerCase()).toLowerCase();
+      if (['hidden', 'submit', 'button', 'reset'].includes(type)) continue;
+      const inpId = inp.getAttribute?.('id');
+      const linkedLabel = inpId ? cleanText(doc.querySelector(`label[for="${inpId}"]`)?.textContent || '') : '';
+      const label =
+        cleanText(inp.getAttribute?.('aria-label') || '') ||
+        linkedLabel ||
+        cleanText(inp.getAttribute?.('placeholder') || '') ||
+        cleanText(inp.getAttribute?.('name') || '') ||
+        type;
+      inputs.push({
+        name: inp.getAttribute?.('name') || 'q',
+        type,
+        label: label.slice(0, 80),
+      });
+    }
+    if (inputs.length > 0) {
+      const isSearch =
+        form.getAttribute?.('role') === 'search' ||
+        inputs.some((i) => i.type === 'search' || /search|query|^q$/i.test(i.name) || /search/i.test(i.label));
+      forms.push({
+        id: `form-${forms.length + 1}`,
+        action,
+        method,
+        isSearch,
+        region: getElementRegion(form),
+        inputs,
+      });
     }
   }
 
-  // Walk semantic blocks in reading order
-  const semanticSelector = 'h1, h2, h3, h4, p, li, blockquote, figure, pre';
+  // 4. Every link/subpage across Navigation, Header, Main content, and Footer
+  const allLinkNodes = doc.querySelectorAll('a[href]');
+  for (const a of allLinkNodes) {
+    if (links.length >= 90) break;
+    const rawHref = a.getAttribute('href') || '';
+    if (!rawHref || rawHref.startsWith('javascript:') || rawHref === '#') continue;
+    const href = resolveUrl(rawHref, pageUrl);
+    if (!href || seenLinkHref.has(href)) continue;
+
+    let text = resolveControlLabel(a);
+    if (!text) continue;
+    seenLinkHref.add(href);
+
+    links.push({
+      index: links.length + 1,
+      text: text.slice(0, 120),
+      href,
+      region: getElementRegion(a),
+    });
+  }
+
+  // 5. Walk semantic content blocks in reading order (Headings, Paragraphs, Lists, Quotes, Figures, Tables)
+  const semanticSelector = 'h1, h2, h3, h4, p, li, blockquote, figure, table, pre';
   const candidates = contentRoot ? contentRoot.querySelectorAll(semanticSelector) : [];
 
   for (const el of candidates) {
-    if (blocks.length >= 120) break;
+    if (blocks.length >= 160) break;
     if (isHidden(el)) continue;
 
-    // Skip navigation/footer chrome if inside nav/footer unless no main exists
-    if (el.closest && (el.closest('nav, footer, .navbox, .sidebar, script, style, noscript'))) {
+    if (el.closest && el.closest('nav, footer, .navbox, .sidebar, script, style, noscript')) {
       continue;
     }
 
@@ -198,7 +384,7 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
       if (!src || src.startsWith('data:image/svg') || seenImgSrc.has(src)) continue;
       seenImgSrc.add(src);
       const caption = cleanText(el.querySelector('figcaption')?.textContent || '');
-      const description = synthesizeImageDescription(img, pageUrl, caption);
+      const description = synthesizeImageDescription(img, pageUrl, caption, currentSection);
       const imgObj = {
         id: `img-${images.length + 1}`,
         src,
@@ -213,6 +399,29 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
         sectionTitle: currentSection,
         ...imgObj,
       });
+      continue;
+    }
+
+    if (tag === 'table') {
+      const rows = [];
+      for (const tr of el.querySelectorAll('tr')) {
+        if (rows.length >= 10) break;
+        const cells = [...tr.querySelectorAll('th, td')].map((c) => cleanText(c.textContent)).filter(Boolean);
+        if (cells.length > 0) rows.push(cells.join(' | '));
+      }
+      if (rows.length > 0) {
+        const tableText = `Table in ${currentSection}: ${rows.join('. ')}`.slice(0, 900);
+        if (!seenText.has(tableText)) {
+          seenText.add(tableText);
+          blocks.push({
+            id: `block-${blocks.length + 1}`,
+            type: 'paragraph',
+            text: tableText,
+            sectionTitle: currentSection,
+            links: [],
+          });
+        }
+      }
       continue;
     }
 
@@ -236,14 +445,12 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
       continue;
     }
 
-    // Avoid duplicating nested <p> inside <li> or <blockquote>
     if (tag === 'li' && el.querySelector('p')) continue;
 
     const text = cleanText(el.textContent);
-    if (!text || text.length < 28 || seenText.has(text)) continue;
+    if (!text || text.length < 24 || seenText.has(text)) continue;
     seenText.add(text);
 
-    // Collect inline links inside this paragraph
     const inlineLinks = [];
     for (const a of el.querySelectorAll('a[href]')) {
       const href = resolveUrl(a.getAttribute('href'), pageUrl);
@@ -262,13 +469,13 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
     });
   }
 
-  // Fallback: if Readability parsed content and our semantic walk got fewer than 2 paragraphs
+  // Readability fallback when primary walk finds few paragraphs
   const paragraphCount = blocks.filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list').length;
   if (paragraphCount < 2 && article?.textContent) {
     const rawParas = article.textContent
       .split(/\n{2,}/)
       .map(cleanText)
-      .filter((t) => t.length >= 30);
+      .filter((t) => t.length >= 25);
     for (const p of rawParas.slice(0, 40)) {
       if (!seenText.has(p)) {
         seenText.add(p);
@@ -283,37 +490,69 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
     }
   }
 
-  // Also scan standalone content images if none were inside <figure>
-  if (images.length < 4 && contentRoot) {
-    for (const img of contentRoot.querySelectorAll('img')) {
-      if (images.length >= 4) break;
-      if (img.closest && img.closest('nav, footer, .sidebar')) continue;
-      const src = resolveUrl(img.getAttribute('src') || img.getAttribute('data-src'), pageUrl);
-      if (!src || src.startsWith('data:') || seenImgSrc.has(src)) continue;
-      const width = Number(img.getAttribute('width') || 0);
-      const height = Number(img.getAttribute('height') || 0);
-      if ((width > 0 && width < 80) || (height > 0 && height < 80)) continue;
-      if (/icon|logo|sprite|avatar|badge|pixel/i.test(src)) continue;
-      seenImgSrc.add(src);
-      const description = synthesizeImageDescription(img, pageUrl, '');
-      const imgObj = {
-        id: `img-${images.length + 1}`,
-        src,
-        alt: cleanText(img.getAttribute('alt') || '') || description,
-        caption: `Figure ${images.length + 1}`,
-        aiDescription: description,
-      };
-      images.push(imgObj);
-      blocks.push({
-        id: `block-${blocks.length + 1}`,
-        type: 'image',
-        sectionTitle: currentSection,
-        ...imgObj,
+  // 6. Scan standalone content images + UI icons across the page
+  for (const img of doc.querySelectorAll('img')) {
+    const src = resolveUrl(img.getAttribute('src') || img.getAttribute('data-src'), pageUrl);
+    if (!src || seenImgSrc.has(src)) continue;
+
+    const width = Number(img.getAttribute('width') || 0);
+    const height = Number(img.getAttribute('height') || 0);
+    const isSmallOrIcon =
+      (width > 0 && width <= 64) ||
+      (height > 0 && height <= 64) ||
+      /icon|logo|badge|avatar/i.test(`${src} ${img.getAttribute('class') || ''}`);
+
+    if (isSmallOrIcon) {
+      if (icons.length >= 25) continue;
+      const alt = cleanText(img.getAttribute('alt') || img.getAttribute('title') || '');
+      const region = getElementRegion(img);
+      const label = alt ? `${alt} (${region})` : `Graphic icon (${region})`;
+      if (!seenIconLabels.has(label.toLowerCase())) {
+        seenIconLabels.add(label.toLowerCase());
+        icons.push({ id: `icon-${icons.length + 1}`, label: alt || 'Graphic icon', region, kind: 'image-icon' });
+      }
+      continue;
+    }
+
+    if (images.length >= 12) continue;
+    if (src.startsWith('data:')) continue;
+    seenImgSrc.add(src);
+    const description = synthesizeImageDescription(img, pageUrl, '', currentSection);
+    const imgObj = {
+      id: `img-${images.length + 1}`,
+      src,
+      alt: cleanText(img.getAttribute('alt') || '') || description,
+      caption: `Figure ${images.length + 1}`,
+      aiDescription: description,
+    };
+    images.push(imgObj);
+    blocks.push({
+      id: `block-${blocks.length + 1}`,
+      type: 'image',
+      sectionTitle: currentSection,
+      ...imgObj,
+    });
+  }
+
+  // Scan SVG & icon-font icons
+  for (const iconEl of doc.querySelectorAll('svg, [class*="material-"], [class*="fa-"], [class*="icon-"]')) {
+    if (icons.length >= 25) break;
+    if (iconEl.getAttribute?.('aria-hidden') === 'true' && !iconEl.closest?.('button, a')) continue;
+    const meaning = inferIconMeaning(iconEl);
+    if (!meaning) continue;
+    const region = getElementRegion(iconEl);
+    const key = `${region}:${meaning.toLowerCase()}`;
+    if (!seenIconLabels.has(key)) {
+      seenIconLabels.add(key);
+      icons.push({
+        id: `icon-${icons.length + 1}`,
+        label: meaning,
+        region,
+        kind: iconEl.tagName.toLowerCase() === 'svg' ? 'svg-icon' : 'ui-icon',
       });
     }
   }
 
-  // Final safety fallback if the page is sparse (e.g. search portal)
   if (blocks.length === 0 && metaDescription) {
     blocks.push({
       id: 'block-1',
@@ -325,6 +564,16 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
   }
 
   const finalTitle = article?.title ? cleanText(article.title) : titleFromDoc;
+  const firstPara = blocks.find((b) => b.type === 'paragraph')?.text || metaDescription || '';
+  const leadSentence = firstPara.split(/(?<=[.!?])\s+/)[0] || '';
+
+  const siteOverview = {
+    summaryLine: leadSentence
+      ? `${finalTitle} on ${siteName}. ${leadSentence}`
+      : `Opened ${finalTitle} on ${siteName}.`,
+    inventoryLine: `This page has ${headings.length} section headings, ${buttons.length} buttons, ${links.length} page links, ${images.length} images, ${icons.length} icons, and ${forms.length} forms.`,
+    spokenBriefing: `Opened ${finalTitle} on ${siteName}. ${leadSentence ? leadSentence + ' ' : ''}Found ${headings.length} sections, ${buttons.length} buttons, ${links.length} links, ${images.length} images, and ${icons.length} icons.`,
+  };
 
   return {
     url: pageUrl,
@@ -335,8 +584,12 @@ export function extractPageFromDocument(doc, pageUrl, ReadabilityClass = null) {
     headings,
     landmarks,
     images,
-    links: links.slice(0, 35),
+    icons,
+    buttons,
+    forms,
+    links,
     blocks,
+    siteOverview,
     speakableBlocks: blocks.filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list'),
   };
 }

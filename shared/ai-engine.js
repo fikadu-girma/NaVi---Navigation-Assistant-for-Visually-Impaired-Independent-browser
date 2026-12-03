@@ -157,14 +157,31 @@ export function answerQuestion(page, question) {
     };
   }
 
-  if (/image|picture|photo|figure/i.test(q)) {
-    const imgs = page?.images || [];
-    if (imgs.length === 0) {
-      return { answer: 'No content images were detected on this page.', citation: 'Image scan' };
-    }
+  if (/image|picture|photo|figure|icon/i.test(q)) {
     return {
-      answer: imgs.map((img, i) => `Image ${i + 1}: ${img.aiDescription}`).join(' '),
-      citation: `${imgs.length} image(s)`,
+      answer: buildElementDirectorySpeech(page, 'images'),
+      citation: `${page?.images?.length || 0} images, ${page?.icons?.length || 0} icons`,
+    };
+  }
+
+  if (/button|control|action/i.test(q)) {
+    return {
+      answer: buildElementDirectorySpeech(page, 'buttons'),
+      citation: `${page?.buttons?.length || 0} buttons`,
+    };
+  }
+
+  if (/link|subpage|menu|pages/i.test(q)) {
+    return {
+      answer: buildElementDirectorySpeech(page, 'links'),
+      citation: `${page?.links?.length || 0} links`,
+    };
+  }
+
+  if (/what is this (?:website|site|page) about|overview|contents|have/i.test(q)) {
+    return {
+      answer: buildElementDirectorySpeech(page, 'overview'),
+      citation: 'Website overview',
     };
   }
 
@@ -210,6 +227,135 @@ export function answerQuestion(page, question) {
 }
 
 /**
+ * Generates clear spoken directories of everything analyzed on the current webpage.
+ */
+export function buildElementDirectorySpeech(page, kind = 'overview') {
+  if (!page) return 'No webpage is loaded yet.';
+
+  if (kind === 'overview') {
+    const ov = page.siteOverview;
+    if (ov?.spokenBriefing) return ov.spokenBriefing;
+    return `${page.title}. ${summarizePage(page).join(' ')}`;
+  }
+
+  if (kind === 'buttons') {
+    const btns = page.buttons || [];
+    if (btns.length === 0) return 'No buttons or interactive controls were found on this page.';
+    const list = btns.slice(0, 15).map((b, i) => `Button ${i + 1}: ${b.label} in ${b.region}`).join('. ');
+    return `Found ${btns.length} buttons. ${list}. Say click followed by a button name or number to activate it.`;
+  }
+
+  if (kind === 'links') {
+    const links = page.links || [];
+    if (links.length === 0) return 'No page links were found on this page.';
+    const list = links.slice(0, 15).map((l, i) => `Link ${i + 1}: ${l.text}`).join('. ');
+    return `Found ${links.length} links. ${list}. Say open followed by any link title or number to open that page.`;
+  }
+
+  if (kind === 'images') {
+    const imgs = page.images || [];
+    const icons = page.icons || [];
+    const imgText =
+      imgs.length > 0
+        ? imgs.slice(0, 8).map((img, i) => `Image ${i + 1}: ${img.aiDescription}`).join(' ')
+        : 'No content images found.';
+    const iconText =
+      icons.length > 0
+        ? ` Icons detected (${icons.length}): ${icons.slice(0, 12).map((ic) => `${ic.label} in ${ic.region}`).join(', ')}.`
+        : ' No UI icons detected.';
+    return `${imgText}${iconText}`;
+  }
+
+  if (kind === 'forms') {
+    const forms = page.forms || [];
+    if (forms.length === 0) return 'No search boxes or input forms were found on this page.';
+    return forms
+      .map((f, i) => {
+        const fields = f.inputs.map((inp) => inp.label).join(', ');
+        return `Form ${i + 1} (${f.isSearch ? 'Search' : 'Input'} in ${f.region}): ${fields}`;
+      })
+      .join('. ');
+  }
+
+  if (kind === 'everything') {
+    const parts = [
+      buildElementDirectorySpeech(page, 'overview'),
+      summarizePage(page).join(' '),
+      buildElementDirectorySpeech(page, 'buttons'),
+      buildElementDirectorySpeech(page, 'links'),
+      buildElementDirectorySpeech(page, 'images'),
+    ];
+    return parts.join(' ');
+  }
+
+  return buildElementDirectorySpeech(page, 'overview');
+}
+
+function scoreMatch(candidateText, queryText) {
+  const cand = (candidateText || '').toLowerCase().trim();
+  const q = (queryText || '').toLowerCase().trim();
+  if (!cand || !q) return 0;
+  if (cand === q) return 100;
+  if (cand.startsWith(q)) return 88;
+  if (cand.includes(q)) return 74;
+
+  const qTokens = tokenize(q);
+  const cTokens = tokenize(cand);
+  if (qTokens.length === 0 || cTokens.length === 0) return 0;
+  const hits = qTokens.filter((qt) => cTokens.some((ct) => ct === qt || ct.startsWith(qt))).length;
+  return hits > 0 ? Math.round((hits / qTokens.length) * 65) : 0;
+}
+
+/**
+ * Matches a spoken target ("open ecology", "open link 2", "click sign in")
+ * against links, buttons, and headings on the currently opened website.
+ */
+export function matchPageElement(page, rawTarget) {
+  if (!page || !rawTarget) return null;
+  const q = rawTarget.trim().toLowerCase();
+
+  const linkNum = q.match(/^(?:link|page|result)\s*#?(\d+)$/);
+  if (linkNum) {
+    const item = page.links?.[Number(linkNum[1]) - 1];
+    if (item) return { kind: 'link', item, score: 100 };
+  }
+
+  const btnNum = q.match(/^(?:button|control)\s*#?(\d+)$/);
+  if (btnNum) {
+    const item = page.buttons?.[Number(btnNum[1]) - 1];
+    if (item) return { kind: 'button', item, score: 100 };
+  }
+
+  const headNum = q.match(/^(?:heading|section)\s*#?(\d+)$/);
+  if (headNum) {
+    const item = page.headings?.[Number(headNum[1]) - 1];
+    if (item) return { kind: 'heading', item, score: 100 };
+  }
+
+  let best = null;
+  for (const link of page.links || []) {
+    const score = scoreMatch(link.text, q);
+    if (score >= 35 && (!best || score > best.score)) {
+      best = { kind: 'link', item: link, score };
+    }
+  }
+  for (const btn of page.buttons || []) {
+    const score = scoreMatch(btn.label, q);
+    if (score >= 35 && (!best || score > best.score)) {
+      best = { kind: 'button', item: btn, score };
+    }
+  }
+  for (const heading of page.headings || []) {
+    const score = scoreMatch(heading.text, q);
+    if (score >= 45 && (!best || score > best.score)) {
+      best = { kind: 'heading', item: heading, score };
+    }
+  }
+
+  return best;
+}
+
+/**
  * Voice command NLU parser for hands-free browser control.
  */
 export function parseVoiceCommand(transcript) {
@@ -242,9 +388,23 @@ export function parseVoiceCommand(transcript) {
 
   if (/^(summarize|summarize page|read summary|summary)$/.test(text)) return { intent: 'ai_summarize' };
   if (/^(explain|explain simply|simplify|simplify page)$/.test(text)) return { intent: 'ai_explain' };
-  if (/^(list headings|headings|outline)$/.test(text)) return { intent: 'ai_headings' };
+  if (/^(list headings|headings|outline|read headings)$/.test(text)) return { intent: 'ai_headings' };
   if (/^(key terms|terms|vocabulary)$/.test(text)) return { intent: 'ai_terms' };
-  if (/^(describe images?|read image|image description)$/.test(text)) return { intent: 'describe_images' };
+  if (/^(?:describe images?|read images?|image description|read icons?|describe icons?|(?:read |describe )?images and icons)$/.test(text)) {
+    return { intent: 'describe_images' };
+  }
+  if (/^(read buttons|list buttons|what buttons|buttons)$/.test(text)) return { intent: 'read_buttons' };
+  if (/^(read links|list links|list pages|read pages|links)$/.test(text)) return { intent: 'read_links' };
+  if (/^(read forms|list forms|forms)$/.test(text)) return { intent: 'read_forms' };
+  if (/^(read overview|overview|what is this website about|what is this site about|describe website|site overview)$/.test(text)) {
+    return { intent: 'read_overview' };
+  }
+  if (/^(read everything|read all|full briefing)$/.test(text)) return { intent: 'read_everything' };
+
+  const siteSearchMatch = text.match(/^(?:search (?:this )?(?:site|website|page) for)\s+(.+)$/);
+  if (siteSearchMatch) {
+    return { intent: 'site_search', query: siteSearchMatch[1].trim() };
+  }
 
   if (/^(dark mode|high contrast dark|night mode)$/.test(text)) return { intent: 'theme_dark' };
   if (/^(light mode|day mode)$/.test(text)) return { intent: 'theme_light' };
@@ -272,9 +432,17 @@ export function parseVoiceCommand(transcript) {
     return { intent: 'ai_ask', question: raw };
   }
 
-  const navMatch = text.match(/^(?:go to|open|navigate to|visit)\s+(.+)$/);
+  const navMatch = text.match(/^(?:go to|open|navigate to|visit|click|press|select)\s+(.+)$/);
   if (navMatch) {
-    return { intent: 'navigate', target: navMatch[1].trim() };
+    const target = navMatch[1].trim();
+    const looksLikeDomainOrInternal =
+      /^https?:\/\//i.test(target) ||
+      /^navi:\/\//i.test(target) ||
+      (!/\s/.test(target) && /\.[a-z]{2,}$/i.test(target));
+    if (looksLikeDomainOrInternal) {
+      return { intent: 'navigate', target };
+    }
+    return { intent: 'open_on_page', target };
   }
 
   const searchMatch = text.match(/^(?:search|search for|look up|find)\s+(.+)$/);

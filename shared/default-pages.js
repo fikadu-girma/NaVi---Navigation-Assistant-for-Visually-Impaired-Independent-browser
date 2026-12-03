@@ -75,10 +75,23 @@ export function buildWelcomePage() {
       },
     ],
     links: [
-      { text: 'Bioluminescence on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Bioluminescence' },
-      { text: 'Deep-sea fish on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Deep-sea_fish' },
-      { text: 'Return to Navi Start Page', href: 'navi://home' },
+      { index: 1, text: 'Bioluminescence on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Bioluminescence', region: 'Main content' },
+      { index: 2, text: 'Deep-sea fish on live Wikipedia', href: 'https://en.wikipedia.org/wiki/Deep-sea_fish', region: 'Main content' },
+      { index: 3, text: 'Return to Navi Start Page', href: 'navi://home', region: 'Navigation' },
     ],
+    buttons: [
+      { id: 'btn-1', index: 1, label: 'Read description (Figure 1)', region: 'Main content', iconHint: 'Audio', type: 'button', href: '' },
+    ],
+    icons: [
+      { id: 'icon-1', label: 'Audio speaker icon', region: 'Main content', kind: 'ui-icon' },
+      { id: 'icon-2', label: 'Image description icon', region: 'Main content', kind: 'ui-icon' },
+    ],
+    forms: [],
+    siteOverview: {
+      summaryLine: 'Deep-sea bioluminescence on Wikipedia • Reader View. Bioluminescence is the production and emission of light by living organisms.',
+      inventoryLine: 'This page has 2 section headings, 1 button, 3 page links, 1 image, and 2 icons.',
+      spokenBriefing: 'Opened Deep-sea bioluminescence. Found 2 sections, 1 button, 3 page links, 1 described image, and 2 icons.',
+    },
     blocks: [
       {
         id: 'block-1',
@@ -153,7 +166,15 @@ export function buildHomePage() {
       { role: 'complementary', label: 'Navi AI Assistant' },
     ],
     images: [],
-    links: QUICK_SITES.map((s) => ({ text: s.title, href: s.url })),
+    icons: [],
+    buttons: [],
+    forms: [],
+    links: QUICK_SITES.map((s, idx) => ({ index: idx + 1, text: s.title, href: s.url, region: 'Navigation' })),
+    siteOverview: {
+      summaryLine: 'Navi Start Page. Independent AI-powered accessible browser for desktop and mobile.',
+      inventoryLine: `This page has 2 section headings and ${QUICK_SITES.length} quick accessible destinations.`,
+      spokenBriefing: `Opened Navi Start Page with ${QUICK_SITES.length} quick accessible destinations.`,
+    },
     blocks: [
       {
         id: 'block-1',
@@ -237,7 +258,15 @@ export function buildSearchResultsPage(query, results = []) {
     headings: [{ id: 'heading-1', level: 2, text: `Search results for "${query}"`, blockIndex: 0 }],
     landmarks: [{ role: 'main', label: 'Web search results' }],
     images: [],
-    links: results.map((r) => ({ text: r.title, href: r.url })),
+    icons: [],
+    buttons: [],
+    forms: [],
+    links: results.map((r, idx) => ({ index: idx + 1, text: r.title, href: r.url, region: 'Main content' })),
+    siteOverview: {
+      summaryLine: `Search results for "${query}". ${results.length} accessible web results found.`,
+      inventoryLine: `${results.length} clickable result links ready to open by voice or click.`,
+      spokenBriefing: `Search results for ${query}. Found ${results.length} pages. Say open followed by a result title or number to open it.`,
+    },
     blocks,
     get speakableBlocks() {
       return this.blocks.filter((b) => b.type === 'paragraph');

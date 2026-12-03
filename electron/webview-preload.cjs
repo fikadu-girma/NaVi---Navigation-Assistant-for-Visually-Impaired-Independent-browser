@@ -4,6 +4,33 @@ function cleanText(text) {
   return (text || '').replace(/\s+/g, ' ').trim();
 }
 
+function getRegion(el) {
+  if (!el || !el.closest) return 'Page';
+  if (el.closest('header, [role="banner"]')) return 'Header';
+  if (el.closest('nav, [role="navigation"]')) return 'Navigation';
+  if (el.closest('main, article, [role="main"]')) return 'Main content';
+  if (el.closest('aside, [role="complementary"]')) return 'Sidebar';
+  if (el.closest('footer, [role="contentinfo"]')) return 'Footer';
+  return 'Page';
+}
+
+function resolveLabel(el) {
+  if (!el) return '';
+  const aria = cleanText(el.getAttribute('aria-label') || '');
+  if (aria) return aria;
+  const text = cleanText(el.textContent || '');
+  if (text && text.length <= 100) return text;
+  const title = cleanText(el.getAttribute('title') || '');
+  if (title) return title;
+  const val = cleanText(el.getAttribute('value') || '');
+  if (val) return val;
+  const img = el.querySelector('img');
+  if (img) return cleanText(img.alt || img.title || '');
+  const svgTitle = el.querySelector('svg title');
+  if (svgTitle) return cleanText(svgTitle.textContent);
+  return '';
+}
+
 function extractLiveDom() {
   const url = window.location.href;
   const title = cleanText(document.title) || url;
@@ -13,34 +40,88 @@ function extractLiveDom() {
   const headings = [];
   const blocks = [];
   const images = [];
+  const icons = [];
   const links = [];
+  const buttons = [];
+  const forms = [];
   const landmarks = [];
   const seenText = new Set();
   const seenImgs = new Set();
+  const seenLinks = new Set();
+  const seenButtons = new Set();
+  const seenIcons = new Set();
   let currentSection = title;
 
   document
     .querySelectorAll('main, nav, header, footer, aside, [role="main"], [role="navigation"], [role="search"]')
     .forEach((lm) => {
-      if (landmarks.length >= 12) return;
+      if (landmarks.length >= 16) return;
       landmarks.push({
         role: lm.getAttribute('role') || lm.tagName.toLowerCase(),
         label: cleanText(lm.getAttribute('aria-label') || '') || lm.tagName.toLowerCase(),
       });
     });
 
-  if (root) {
-    root.querySelectorAll('a[href]').forEach((a) => {
-      if (links.length >= 40) return;
-      const href = a.href;
-      const text = cleanText(a.textContent);
-      if (href && text && text.length > 1 && !href.startsWith('javascript:') && !links.some((l) => l.href === href)) {
-        links.push({ text: text.slice(0, 120), href });
-      }
+  document
+    .querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"], summary, [role="tab"]')
+    .forEach((btn) => {
+      if (buttons.length >= 60) return;
+      const style = window.getComputedStyle(btn);
+      if (style.display === 'none' || style.visibility === 'hidden') return;
+      const label = resolveLabel(btn);
+      if (!label) return;
+      const region = getRegion(btn);
+      const key = `${region}:${label.toLowerCase()}`;
+      if (seenButtons.has(key)) return;
+      seenButtons.add(key);
+      const btnId = `btn-${buttons.length + 1}`;
+      btn.dataset.naviBtnId = btnId;
+      const parentLink = btn.closest('a[href]');
+      buttons.push({
+        id: btnId,
+        index: buttons.length + 1,
+        label: label.slice(0, 100),
+        region,
+        iconHint: '',
+        href: parentLink ? parentLink.href : '',
+        type: btn.tagName.toLowerCase(),
+      });
     });
 
-    root.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, figure').forEach((el) => {
-      if (blocks.length >= 120) return;
+  document.querySelectorAll('form').forEach((form) => {
+    if (forms.length >= 12) return;
+    const inputs = [];
+    form.querySelectorAll('input:not([type="hidden"]), textarea, select').forEach((inp) => {
+      const type = (inp.type || inp.tagName.toLowerCase()).toLowerCase();
+      if (['submit', 'button', 'reset'].includes(type)) return;
+      const label = cleanText(inp.getAttribute('aria-label') || inp.placeholder || inp.name || type);
+      inputs.push({ name: inp.name || 'q', type, label: label.slice(0, 80) });
+    });
+    if (inputs.length > 0) {
+      forms.push({
+        id: `form-${forms.length + 1}`,
+        action: form.action || url,
+        method: (form.method || 'GET').toUpperCase(),
+        isSearch: form.getAttribute('role') === 'search' || inputs.some((i) => i.type === 'search' || /search|^q$/i.test(i.name)),
+        region: getRegion(form),
+        inputs,
+      });
+    }
+  });
+
+  document.querySelectorAll('a[href]').forEach((a) => {
+    if (links.length >= 90) return;
+    const href = a.href;
+    if (!href || href.startsWith('javascript:') || href === `${url}#` || seenLinks.has(href)) return;
+    const text = resolveLabel(a);
+    if (!text) return;
+    seenLinks.add(href);
+    links.push({ index: links.length + 1, text: text.slice(0, 120), href, region: getRegion(a) });
+  });
+
+  if (root) {
+    root.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, figure, table').forEach((el) => {
+      if (blocks.length >= 160) return;
       if (el.closest('nav, footer, script, style, noscript')) return;
       const style = window.getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden') return;
@@ -64,6 +145,20 @@ function extractLiveDom() {
         return;
       }
 
+      if (tag === 'table') {
+        const rows = [];
+        el.querySelectorAll('tr').forEach((tr) => {
+          if (rows.length >= 10) return;
+          const cells = [...tr.querySelectorAll('th, td')].map((c) => cleanText(c.textContent)).filter(Boolean);
+          if (cells.length > 0) rows.push(cells.join(' | '));
+        });
+        if (rows.length > 0) {
+          const tableText = `Table in ${currentSection}: ${rows.join('. ')}`.slice(0, 900);
+          blocks.push({ id: `block-${blocks.length + 1}`, type: 'paragraph', text: tableText, sectionTitle: currentSection, links: [] });
+        }
+        return;
+      }
+
       if (/^h[1-4]$/.test(tag)) {
         const text = cleanText(el.textContent);
         if (!text || seenText.has(`h:${text}`)) return;
@@ -84,7 +179,7 @@ function extractLiveDom() {
       }
 
       const text = cleanText(el.textContent);
-      if (!text || text.length < 28 || seenText.has(text)) return;
+      if (!text || text.length < 24 || seenText.has(text)) return;
       seenText.add(text);
       const blockId = `block-${blocks.length + 1}`;
       el.dataset.naviBlockId = blockId;
@@ -98,17 +193,60 @@ function extractLiveDom() {
     });
   }
 
+  document.querySelectorAll('img, svg').forEach((el) => {
+    if (el.tagName.toLowerCase() === 'svg') {
+      if (icons.length >= 25) return;
+      const label = cleanText(el.getAttribute('aria-label') || el.querySelector('title')?.textContent || '');
+      if (!label) return;
+      const region = getRegion(el);
+      const key = `${region}:${label.toLowerCase()}`;
+      if (!seenIcons.has(key)) {
+        seenIcons.add(key);
+        icons.push({ id: `icon-${icons.length + 1}`, label, region, kind: 'svg-icon' });
+      }
+    } else if (el.src && !seenImgs.has(el.src)) {
+      if (el.naturalWidth > 0 && el.naturalWidth <= 64) {
+        if (icons.length >= 25) return;
+        const label = cleanText(el.alt || el.title || 'Graphic icon');
+        const region = getRegion(el);
+        const key = `${region}:${label.toLowerCase()}`;
+        if (!seenIcons.has(key)) {
+          seenIcons.add(key);
+          icons.push({ id: `icon-${icons.length + 1}`, label, region, kind: 'image-icon' });
+        }
+      } else if (images.length < 12 && el.naturalWidth >= 100) {
+        seenImgs.add(el.src);
+        const alt = cleanText(el.alt || el.title || 'Webpage image');
+        const imgObj = { id: `img-${images.length + 1}`, src: el.src, alt, caption: `Figure ${images.length + 1}`, aiDescription: alt };
+        images.push(imgObj);
+        blocks.push({ id: `block-${blocks.length + 1}`, type: 'image', sectionTitle: currentSection, ...imgObj });
+      }
+    }
+  });
+
+  const metaDesc = cleanText(document.querySelector('meta[name="description"]')?.content || '');
+  const firstPara = blocks.find((b) => b.type === 'paragraph')?.text || metaDesc || '';
+  const leadSentence = firstPara.split(/(?<=[.!?])\s+/)[0] || '';
+
   return {
     url,
     title,
     siteName,
-    byline: cleanText(document.querySelector('meta[name="description"]')?.content || ''),
+    byline: metaDesc,
     isSecure: url.startsWith('https://'),
     headings,
     landmarks,
     images,
+    icons,
+    buttons,
+    forms,
     links,
     blocks,
+    siteOverview: {
+      summaryLine: leadSentence ? `${title} on ${siteName}. ${leadSentence}` : `Opened ${title} on ${siteName}.`,
+      inventoryLine: `This page has ${headings.length} section headings, ${buttons.length} buttons, ${links.length} page links, ${images.length} images, ${icons.length} icons, and ${forms.length} forms.`,
+      spokenBriefing: `Opened ${title} on ${siteName}. ${leadSentence ? leadSentence + ' ' : ''}Found ${headings.length} sections, ${buttons.length} buttons, ${links.length} links, ${images.length} images, and ${icons.length} icons.`,
+    },
     speakableBlocks: blocks.filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list'),
   };
 }
@@ -149,6 +287,31 @@ ipcRenderer.on('navi:extract-live-dom', () => {
     ipcRenderer.sendToHost('navi:dom-extracted', data);
   } catch (err) {
     ipcRenderer.sendToHost('navi:dom-error', err.message);
+  }
+});
+
+ipcRenderer.on('navi:click-element', (_event, { btnId, label }) => {
+  let target = btnId ? document.querySelector(`[data-navi-btn-id="${btnId}"]`) : null;
+  if (!target && label) {
+    const q = label.toLowerCase();
+    const candidates = document.querySelectorAll('button, [role="button"], a[href], input[type="submit"]');
+    for (const el of candidates) {
+      if (resolveLabel(el).toLowerCase().includes(q)) {
+        target = el;
+        break;
+      }
+    }
+  }
+  if (target) {
+    target.focus();
+    target.click();
+    setTimeout(() => {
+      try {
+        ipcRenderer.sendToHost('navi:dom-extracted', extractLiveDom());
+      } catch {
+        // ignore
+      }
+    }, 600);
   }
 });
 

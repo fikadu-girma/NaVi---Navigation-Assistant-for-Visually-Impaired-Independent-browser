@@ -43,7 +43,7 @@ export const DEFAULT_SETTINGS = {
   voiceURI: '',
   voiceAccent: 'auto',
   voiceGender: 'any',
-  autoReadOnLoad: false,
+  autoReadOnLoad: true,
   speakAiReplies: true,
   privacyShield: true,
   aiProvider: 'local',
