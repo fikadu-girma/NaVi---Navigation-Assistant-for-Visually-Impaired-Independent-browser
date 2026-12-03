@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
 import { extractPageFromDocument, normalizeUrlInput, stripTrackingParams } from '../shared/extractor.js';
-import { answerQuestion, explainSimply, extractKeyTerms, parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
+import { parseVoiceCommand, answerQuestion, explainSimply, extractKeyTerms, summarizePage } from '../shared/ai-engine.js';
 import { buildHomePage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+import { filterVoicesByPreferences, inferVoiceGender, resolveBestVoice } from '../src/engines/tts.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -89,6 +90,40 @@ test('Voice command NLU parses navigation, speech, AI, and view intents', () => 
   assert.deepEqual(parseVoiceCommand('summarize page'), { intent: 'ai_summarize' });
   assert.deepEqual(parseVoiceCommand('dark mode'), { intent: 'theme_dark' });
   assert.deepEqual(parseVoiceCommand('switch to tab 2'), { intent: 'switch_tab', index: 1 });
+  assert.deepEqual(parseVoiceCommand('male voice'), { intent: 'voice_gender', gender: 'male' });
+  assert.deepEqual(parseVoiceCommand('female voice'), { intent: 'voice_gender', gender: 'female' });
+  assert.deepEqual(parseVoiceCommand('british accent'), { intent: 'voice_accent', accent: 'en-GB' });
+});
+
+test('TTS engine selects voices by accent and male/female gender with pitch fallback', () => {
+  const mockVoices = [
+    { name: 'Microsoft Zira - English (United States)', lang: 'en-US', voiceURI: 'zira', default: true },
+    { name: 'Microsoft David - English (United States)', lang: 'en-US', voiceURI: 'david', default: false },
+    { name: 'Google UK English Female', lang: 'en-GB', voiceURI: 'uk-f', default: false },
+    { name: 'Google UK English Male', lang: 'en-GB', voiceURI: 'uk-m', default: false },
+    { name: 'Microsoft Ravi - English (India)', lang: 'en-IN', voiceURI: 'ravi', default: false },
+  ];
+
+  assert.equal(inferVoiceGender(mockVoices[0]), 'female');
+  assert.equal(inferVoiceGender(mockVoices[1]), 'male');
+  assert.equal(inferVoiceGender(mockVoices[2]), 'female');
+  assert.equal(inferVoiceGender(mockVoices[3]), 'male');
+
+  const ukFemale = resolveBestVoice(mockVoices, { accent: 'en-GB', gender: 'female' });
+  assert.equal(ukFemale.voice.voiceURI, 'uk-f');
+  assert.equal(ukFemale.exactAccentMatch, true);
+  assert.equal(ukFemale.exactGenderMatch, true);
+
+  const usMale = resolveBestVoice(mockVoices, { accent: 'en-US', gender: 'male' });
+  assert.equal(usMale.voice.voiceURI, 'david');
+
+  // If no female Indian English voice exists, chooses en-IN voice and applies female pitch adjustment
+  const inFemale = resolveBestVoice(mockVoices, { accent: 'en-IN', gender: 'female' });
+  assert.equal(inFemale.voice.voiceURI, 'ravi');
+  assert.equal(inFemale.exactGenderMatch, false);
+  assert.ok(inFemale.pitch > 1.1);
+
+  assert.equal(filterVoicesByPreferences(mockVoices, { accent: 'en-GB', gender: 'male' }).length, 1);
 });
 
 test('Default pages construct valid home and search models', () => {

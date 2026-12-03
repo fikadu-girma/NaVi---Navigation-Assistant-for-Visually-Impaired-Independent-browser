@@ -1,4 +1,11 @@
 import { QUICK_SITES } from '../../shared/default-pages.js';
+import {
+  describeResolvedVoice,
+  filterVoicesByPreferences,
+  getAvailableAccents,
+  inferVoiceGender,
+  resolveBestVoice,
+} from '../engines/tts.js';
 import { getActiveTab } from '../state/store.js';
 
 export function escapeHtml(str) {
@@ -8,6 +15,27 @@ export function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+export function buildVoiceOptionsMarkup(voices = [], { accent = 'auto', gender = 'any', selectedURI = '' } = {}) {
+  let voicePool = filterVoicesByPreferences(voices, { accent, gender });
+  if (voicePool.length === 0 && accent !== 'auto') {
+    voicePool = filterVoicesByPreferences(voices, { accent, gender: 'any' });
+  }
+  if (voicePool.length === 0 && gender !== 'any') {
+    voicePool = filterVoicesByPreferences(voices, { accent: 'auto', gender });
+  }
+  if (voicePool.length === 0) {
+    voicePool = voices;
+  }
+  return `<option value="">Auto-select best match for accent &amp; gender</option>${voicePool
+    .slice(0, 35)
+    .map((v) => {
+      const g = inferVoiceGender(v);
+      const gTag = g === 'neutral' ? '' : ` • ${g.charAt(0).toUpperCase() + g.slice(1)}`;
+      return `<option value="${escapeHtml(v.voiceURI)}" ${selectedURI === v.voiceURI ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)}${gTag})</option>`;
+    })
+    .join('')}`;
 }
 
 function getDisplayUrl(url) {
@@ -355,6 +383,25 @@ export function renderToolbar(state) {
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">speed</span>
         <span>${state.settings.speechRate}x speed</span>
+      </button>
+
+      <button
+        type="button"
+        data-action="open-modal"
+        data-modal="settings"
+        aria-label="Change voice accent and male or female voice"
+        class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+      >
+        <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">record_voice_over</span>
+        <span>${
+          state.settings.voiceAccent === 'auto' && state.settings.voiceGender === 'any'
+            ? 'Voice'
+            : `${state.settings.voiceAccent === 'auto' ? 'Auto' : state.settings.voiceAccent} • ${
+                state.settings.voiceGender === 'any'
+                  ? 'Any'
+                  : state.settings.voiceGender.charAt(0).toUpperCase() + state.settings.voiceGender.slice(1)
+              }`
+        }</span>
       </button>
 
       <div class="h-6 w-px bg-light-outline-variant dark:bg-dark-outline-variant" aria-hidden="true"></div>
@@ -862,8 +909,16 @@ export function renderModal(state, voices = []) {
   } else if (state.activeModal === 'settings') {
     title = 'Accessibility, Speech & Browser Settings';
     const s = state.settings;
+    const accents = getAvailableAccents(voices);
+    const resolved = resolveBestVoice(voices, {
+      voiceURI: s.voiceURI,
+      accent: s.voiceAccent,
+      gender: s.voiceGender,
+    });
+    const matchDesc = describeResolvedVoice(resolved, s.voiceGender);
+
     bodyHtml = `
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md max-h-[70vh] overflow-y-auto pr-1">
         <label class="flex flex-col gap-1">
           <span class="font-label text-label-md">Color theme</span>
           <select id="set-theme" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
@@ -881,19 +936,59 @@ export function renderModal(state, voices = []) {
           </select>
         </label>
 
-        <label class="flex flex-col gap-1 sm:col-span-2">
-          <span class="font-label text-label-md">Speech voice</span>
-          <select id="set-voice" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
-            <option value="">System Default Voice</option>
-            ${voices
-              .slice(0, 25)
-              .map(
-                (v) =>
-                  `<option value="${escapeHtml(v.voiceURI)}" ${s.voiceURI === v.voiceURI ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`
-              )
-              .join('')}
-          </select>
-        </label>
+        <div class="sm:col-span-2 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h3 class="font-title text-title-md">Voice Accent &amp; Speaker Profile</h3>
+            <button
+              type="button"
+              data-action="test-voice-settings"
+              class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm hover:opacity-95"
+            >
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+              <span>Test voice</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm">Accent / Language</span>
+              <select id="set-voice-accent" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+                ${accents
+                  .map(
+                    (a) =>
+                      `<option value="${escapeHtml(a.value)}" ${s.voiceAccent === a.value ? 'selected' : ''}>${escapeHtml(a.label)}${
+                        a.installedCount ? ` [${a.installedCount}]` : ''
+                      }</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm">Voice gender (Male / Female)</span>
+              <select id="set-voice-gender" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+                <option value="any" ${s.voiceGender === 'any' ? 'selected' : ''}>Any (Auto)</option>
+                <option value="female" ${s.voiceGender === 'female' ? 'selected' : ''}>Female voice</option>
+                <option value="male" ${s.voiceGender === 'male' ? 'selected' : ''}>Male voice</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm">Specific voice (auto-matched or manual override)</span>
+            <select id="set-voice" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+              ${buildVoiceOptionsMarkup(voices, {
+                accent: s.voiceAccent,
+                gender: s.voiceGender,
+                selectedURI: s.voiceURI,
+              })}
+            </select>
+          </label>
+
+          <p id="voice-match-preview" class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">
+            ${escapeHtml(matchDesc)}
+          </p>
+        </div>
 
         <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
           <input id="set-dyslexia" type="checkbox" ${s.dyslexiaSpacing ? 'checked' : ''} class="w-5 h-5 accent-light-primary">

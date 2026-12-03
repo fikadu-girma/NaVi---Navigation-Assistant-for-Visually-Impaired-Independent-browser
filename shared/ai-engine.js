@@ -254,7 +254,18 @@ export function parseVoiceCommand(transcript) {
   if (/^(zoom in|larger text|bigger text)$/.test(text)) return { intent: 'zoom_in' };
   if (/^(zoom out|smaller text)$/.test(text)) return { intent: 'zoom_out' };
   if (/^(bookmark|bookmark page|save page)$/.test(text)) return { intent: 'bookmark_add' };
-  if (/^(open settings|settings|accessibility settings)$/.test(text)) return { intent: 'open_settings' };
+  if (/^(open settings|settings|accessibility settings|voice settings)$/.test(text)) return { intent: 'open_settings' };
+
+  if (/^(?:use |switch to )?male voice$/.test(text)) return { intent: 'voice_gender', gender: 'male' };
+  if (/^(?:use |switch to )?female voice$/.test(text)) return { intent: 'voice_gender', gender: 'female' };
+  if (/^(?:use |switch to )?(?:any|default) voice$/.test(text)) return { intent: 'voice_gender', gender: 'any' };
+
+  if (/^(?:use |switch to )?(?:british|uk) accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-GB' };
+  if (/^(?:use |switch to )?(?:american|us) accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-US' };
+  if (/^(?:use |switch to )?australian accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-AU' };
+  if (/^(?:use |switch to )?indian accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-IN' };
+  if (/^(?:use |switch to )?canadian accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-CA' };
+  if (/^(?:use |switch to )?irish accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-IE' };
 
   const askMatch = text.match(/^(?:ask|question|explain why|what is|how does|who is)\s+(.+)$/);
   if (askMatch) {

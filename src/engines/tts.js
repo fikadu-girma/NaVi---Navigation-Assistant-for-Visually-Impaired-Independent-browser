@@ -1,9 +1,191 @@
 /**
  * Text-to-Speech engine for Navi Browser.
- * Manages paragraph-by-paragraph narration, speed adjustments, and one-shot announcements.
+ * Manages paragraph-by-paragraph narration, accent & gender voice selection,
+ * speed adjustments, and one-shot announcements.
  */
 
 export const SPEECH_SPEEDS = [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+
+export const ACCENT_LABELS = {
+  auto: 'All accents (System default)',
+  'en-US': 'American English (en-US)',
+  'en-GB': 'British English (en-GB)',
+  'en-AU': 'Australian English (en-AU)',
+  'en-IN': 'Indian English (en-IN)',
+  'en-CA': 'Canadian English (en-CA)',
+  'en-IE': 'Irish English (en-IE)',
+  'en-ZA': 'South African English (en-ZA)',
+  'en-NZ': 'New Zealand English (en-NZ)',
+};
+
+const FEMALE_HINTS = [
+  'female', 'woman', 'girl', 'zira', 'hazel', 'susan', 'catherine', 'linda',
+  'heera', 'aria', 'jenny', 'sonia', 'libby', 'natasha', 'clara', 'neerja',
+  'molly', 'emily', 'maisie', 'michelle', 'ana', 'samantha', 'victoria',
+  'karen', 'moira', 'tessa', 'fiona', 'serena', 'allison', 'ava', 'kate',
+  'veena', 'lekha', 'ellen', 'amelie', 'aurelie', 'monica', 'paulina',
+];
+
+const MALE_HINTS = [
+  'male', 'man', 'boy', 'david', 'mark', 'george', 'james', 'richard',
+  'ravi', 'sean', 'guy', 'ryan', 'william', 'liam', 'prabhat', 'mitchell',
+  'connor', 'luke', 'christopher', 'eric', 'steffan', 'roger', 'alex',
+  'daniel', 'fred', 'oliver', 'rishi', 'aaron', 'arthur', 'gordon', 'lee',
+  'thomas', 'jorge', 'diego', 'carlos',
+];
+
+export function normalizeLangTag(lang = '') {
+  const parts = String(lang).replace(/_/g, '-').split('-').filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0].toLowerCase();
+  return `${parts[0].toLowerCase()}-${parts[1].toUpperCase()}`;
+}
+
+export function formatAccentLabel(lang) {
+  const norm = normalizeLangTag(lang);
+  if (!norm) return 'System default';
+  return ACCENT_LABELS[norm] || norm;
+}
+
+export function inferVoiceGender(voice) {
+  const haystack = `${voice?.name || ''} ${voice?.voiceURI || ''}`.toLowerCase();
+  if (!haystack.trim()) return 'neutral';
+
+  // Check explicit 'female' before 'male' since 'female' contains 'male'
+  if (/\bfemale\b/.test(haystack)) return 'female';
+  if (/\bmale\b/.test(haystack)) return 'male';
+
+  const tokens = haystack.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.some((t) => FEMALE_HINTS.includes(t))) return 'female';
+  if (tokens.some((t) => MALE_HINTS.includes(t))) return 'male';
+  return 'neutral';
+}
+
+export function getAvailableAccents(voices = []) {
+  const seen = new Set(Object.keys(ACCENT_LABELS).filter((k) => k !== 'auto'));
+  for (const v of voices) {
+    const norm = normalizeLangTag(v.lang);
+    if (norm) seen.add(norm);
+  }
+  return [
+    { value: 'auto', label: ACCENT_LABELS.auto },
+    ...[...seen].map((code) => ({
+      value: code,
+      label: formatAccentLabel(code),
+      installedCount: voices.filter((v) => normalizeLangTag(v.lang) === code).length,
+    })),
+  ];
+}
+
+export function filterVoicesByPreferences(voices = [], { accent = 'auto', gender = 'any' } = {}) {
+  const targetAccent = accent && accent !== 'auto' ? normalizeLangTag(accent) : '';
+
+  return voices.filter((v) => {
+    const vLang = normalizeLangTag(v.lang);
+    if (targetAccent && vLang !== targetAccent) {
+      return false;
+    }
+    if (gender && gender !== 'any') {
+      return inferVoiceGender(v) === gender;
+    }
+    return true;
+  });
+}
+
+export function resolveBestVoice(voices = [], { voiceURI = '', accent = 'auto', gender = 'any' } = {}) {
+  const targetAccent = accent && accent !== 'auto' ? normalizeLangTag(accent) : '';
+  const targetLangPrefix = targetAccent ? targetAccent.split('-')[0] : '';
+  const targetGender = gender || 'any';
+
+  if (voiceURI) {
+    const explicit = voices.find((v) => v.voiceURI === voiceURI);
+    if (explicit) {
+      const vg = inferVoiceGender(explicit);
+      const exactAccentMatch = !targetAccent || normalizeLangTag(explicit.lang) === targetAccent;
+      const exactGenderMatch = targetGender === 'any' || vg === targetGender;
+      return {
+        voice: explicit,
+        pitch: computePitchAdjustment(targetGender, vg),
+        exactAccentMatch,
+        exactGenderMatch,
+        detectedGender: vg,
+      };
+    }
+  }
+
+  if (!voices.length) {
+    return {
+      voice: null,
+      pitch: computePitchAdjustment(targetGender, 'neutral'),
+      exactAccentMatch: false,
+      exactGenderMatch: targetGender === 'any',
+      detectedGender: 'neutral',
+    };
+  }
+
+  let bestVoice = null;
+  let bestScore = -Infinity;
+
+  for (const v of voices) {
+    const vLang = normalizeLangTag(v.lang);
+    const vPrefix = vLang.split('-')[0];
+    const vg = inferVoiceGender(v);
+    let score = 0;
+
+    if (targetAccent) {
+      if (vLang === targetAccent) score += 200;
+      else if (vPrefix === targetLangPrefix) score += 50;
+      else score -= 100;
+    } else if (v.default) {
+      score += 20;
+    }
+
+    if (targetGender !== 'any') {
+      if (vg === targetGender) score += 80;
+      else if (vg === 'neutral') score += 20;
+      else score -= 20;
+    }
+
+    if (/natural|neural|online/i.test(v.name || '')) score += 8;
+    if (vLang.startsWith('en') && !targetAccent) score += 5;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestVoice = v;
+    }
+  }
+
+  const detectedGender = inferVoiceGender(bestVoice);
+  const exactAccentMatch = !targetAccent || normalizeLangTag(bestVoice?.lang) === targetAccent;
+  const exactGenderMatch = targetGender === 'any' || detectedGender === targetGender;
+
+  return {
+    voice: bestVoice,
+    pitch: computePitchAdjustment(targetGender, detectedGender),
+    exactAccentMatch,
+    exactGenderMatch,
+    detectedGender,
+  };
+}
+
+function computePitchAdjustment(targetGender, matchedVoiceGender) {
+  if (targetGender === 'female') {
+    return matchedVoiceGender === 'female' ? 1.02 : 1.18;
+  }
+  if (targetGender === 'male') {
+    return matchedVoiceGender === 'male' ? 0.96 : 0.82;
+  }
+  return 1.0;
+}
+
+export function describeResolvedVoice(resolved, targetGender = 'any') {
+  if (!resolved?.voice) return 'Using system default speech voice';
+  const suffix =
+    targetGender && targetGender !== 'any' && !resolved.exactGenderMatch
+      ? ` • ${targetGender} vocal pitch applied`
+      : '';
+  return `Active voice: ${resolved.voice.name} (${resolved.voice.lang})${suffix}`;
+}
 
 export class NaviTTSEngine {
   constructor({ onStateChange, onParagraphChange, onComplete }) {
@@ -15,6 +197,8 @@ export class NaviTTSEngine {
     this.currentIndex = 0;
     this.rate = 1.1;
     this.voiceURI = '';
+    this.accent = 'auto';
+    this.gender = 'any';
     this.status = 'idle'; // 'idle' | 'speaking' | 'paused'
     this._sessionToken = 0;
   }
@@ -35,8 +219,32 @@ export class NaviTTSEngine {
     }
   }
 
-  setVoice(voiceURI) {
+  setVoicePreferences({ voiceURI = '', accent = 'auto', gender = 'any' } = {}) {
     this.voiceURI = voiceURI || '';
+    this.accent = accent || 'auto';
+    this.gender = gender || 'any';
+  }
+
+  getResolvedVoiceInfo(overridePrefs = null) {
+    const prefs = overridePrefs || {
+      voiceURI: this.voiceURI,
+      accent: this.accent,
+      gender: this.gender,
+    };
+    return resolveBestVoice(this.getVoices(), prefs);
+  }
+
+  _configureUtterance(utterance, overridePrefs = null) {
+    utterance.rate = this.rate;
+    const resolved = this.getResolvedVoiceInfo(overridePrefs);
+    if (resolved.voice) {
+      utterance.voice = resolved.voice;
+      utterance.lang = resolved.voice.lang;
+    } else if (this.accent && this.accent !== 'auto') {
+      utterance.lang = this.accent;
+    }
+    utterance.pitch = resolved.pitch;
+    return resolved;
   }
 
   loadBlocks(speakableBlocks = [], startIndex = 0) {
@@ -83,7 +291,7 @@ export class NaviTTSEngine {
     }
   }
 
-  speakOneShot(text) {
+  speakOneShot(text, overridePrefs = null) {
     if (!text) return;
     this._sessionToken += 1;
     const token = this._sessionToken;
@@ -93,9 +301,7 @@ export class NaviTTSEngine {
     }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = this.rate;
-    const chosenVoice = this.getVoices().find((v) => v.voiceURI === this.voiceURI);
-    if (chosenVoice) utterance.voice = chosenVoice;
+    this._configureUtterance(utterance, overridePrefs);
 
     this.status = 'speaking';
     this.onStateChange('speaking', this.currentIndex);
@@ -136,9 +342,7 @@ export class NaviTTSEngine {
 
     const block = this.blocks[index];
     const utterance = new SpeechSynthesisUtterance(block.text);
-    utterance.rate = this.rate;
-    const chosenVoice = this.getVoices().find((v) => v.voiceURI === this.voiceURI);
-    if (chosenVoice) utterance.voice = chosenVoice;
+    this._configureUtterance(utterance);
 
     utterance.onend = () => {
       if (token !== this._sessionToken || this.status !== 'speaking') return;

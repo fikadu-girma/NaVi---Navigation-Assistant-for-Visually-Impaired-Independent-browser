@@ -3,10 +3,17 @@ import { normalizeUrlInput } from '../shared/extractor.js';
 import { buildHomePage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
 import { parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
 import { platformBridge } from './platform/bridge.js';
-import { NaviTTSEngine, SPEECH_SPEEDS } from './engines/tts.js';
+import {
+  describeResolvedVoice,
+  formatAccentLabel,
+  NaviTTSEngine,
+  resolveBestVoice,
+  SPEECH_SPEEDS,
+} from './engines/tts.js';
 import { NaviVoiceEngine } from './engines/voice.js';
 import { createInitialStore, createTab, getActiveTab } from './state/store.js';
 import {
+  buildVoiceOptionsMarkup,
   escapeHtml,
   mountBrowserShell,
   renderAiDrawer,
@@ -110,7 +117,11 @@ function syncTtsToActiveTab() {
   const tab = getActiveTab(state);
   const blocks = tab.page?.speakableBlocks || [];
   tts.setRate(state.settings.speechRate);
-  tts.setVoice(state.settings.voiceURI);
+  tts.setVoicePreferences({
+    voiceURI: state.settings.voiceURI,
+    accent: state.settings.voiceAccent,
+    gender: state.settings.voiceGender,
+  });
   tts.loadBlocks(blocks, tab.activeParagraphIndex || 0);
 }
 
@@ -563,6 +574,24 @@ async function handleVoiceTranscript(transcript) {
       state.activeModal = 'settings';
       renderModal(state, tts.getVoices());
       break;
+    case 'voice_gender':
+      state.settings.voiceGender = cmd.gender;
+      state.settings.voiceURI = '';
+      syncTtsToActiveTab();
+      persistState();
+      state.statusText = `Voice gender set to ${cmd.gender}`;
+      renderToolbar(state);
+      tts.speakOneShot(`Switched to ${cmd.gender} voice.`);
+      break;
+    case 'voice_accent':
+      state.settings.voiceAccent = cmd.accent;
+      state.settings.voiceURI = '';
+      syncTtsToActiveTab();
+      persistState();
+      state.statusText = `Voice accent set to ${formatAccentLabel(cmd.accent)}`;
+      renderToolbar(state);
+      tts.speakOneShot(`Switched accent to ${formatAccentLabel(cmd.accent)}.`);
+      break;
     default:
       state.statusText = `Command not recognized: "${transcript}". Try "Read page", "Next heading", or "Go to wikipedia.org".`;
       renderToolbar(state);
@@ -839,9 +868,23 @@ function wireEventDelegation() {
           renderToolbar(state);
         }
         break;
+      case 'test-voice-settings': {
+        const accent = document.getElementById('set-voice-accent')?.value || 'auto';
+        const gender = document.getElementById('set-voice-gender')?.value || 'any';
+        const voiceURI = document.getElementById('set-voice')?.value || '';
+        const resolved = resolveBestVoice(tts.getVoices(), { voiceURI, accent, gender });
+        const label = resolved.voice ? `${resolved.voice.name}` : formatAccentLabel(accent);
+        tts.speakOneShot(
+          `Hello, I am Navi, your accessible web guide speaking with ${label}.`,
+          { voiceURI, accent, gender }
+        );
+        break;
+      }
       case 'save-settings': {
         state.settings.theme = document.getElementById('set-theme')?.value || 'light';
         state.settings.zoom = Number(document.getElementById('set-zoom')?.value || 100);
+        state.settings.voiceAccent = document.getElementById('set-voice-accent')?.value || 'auto';
+        state.settings.voiceGender = document.getElementById('set-voice-gender')?.value || 'any';
         state.settings.voiceURI = document.getElementById('set-voice')?.value || '';
         state.settings.dyslexiaSpacing = Boolean(document.getElementById('set-dyslexia')?.checked);
         state.settings.highContrastLive = Boolean(document.getElementById('set-contrast-live')?.checked);
@@ -853,15 +896,48 @@ function wireEventDelegation() {
         state.settings.aiEndpoint = document.getElementById('set-ai-endpoint')?.value.trim() || '';
 
         platformBridge.setPrivacyShield(state.settings.privacyShield);
-        tts.setVoice(state.settings.voiceURI);
+        tts.setVoicePreferences({
+          voiceURI: state.settings.voiceURI,
+          accent: state.settings.voiceAccent,
+          gender: state.settings.voiceGender,
+        });
         state.activeModal = null;
-        state.statusText = 'Accessibility and browser preferences saved.';
+        state.statusText = 'Accessibility and voice preferences saved.';
         persistState();
         renderAll();
         break;
       }
       default:
         break;
+    }
+  });
+
+  app.addEventListener('change', (e) => {
+    const id = e.target?.id;
+    if (id !== 'set-voice-accent' && id !== 'set-voice-gender' && id !== 'set-voice') return;
+
+    const accentEl = document.getElementById('set-voice-accent');
+    const genderEl = document.getElementById('set-voice-gender');
+    const voiceEl = document.getElementById('set-voice');
+    const previewEl = document.getElementById('voice-match-preview');
+    if (!accentEl || !genderEl || !voiceEl) return;
+
+    const accent = accentEl.value || 'auto';
+    const gender = genderEl.value || 'any';
+    const allVoices = tts.getVoices();
+
+    if (id === 'set-voice-accent' || id === 'set-voice-gender') {
+      voiceEl.innerHTML = buildVoiceOptionsMarkup(allVoices, { accent, gender, selectedURI: '' });
+      voiceEl.value = '';
+    }
+
+    if (previewEl) {
+      const resolved = resolveBestVoice(allVoices, {
+        voiceURI: voiceEl.value || '',
+        accent,
+        gender,
+      });
+      previewEl.textContent = describeResolvedVoice(resolved, gender);
     }
   });
 

@@ -41,6 +41,8 @@ export const DEFAULT_SETTINGS = {
   highContrastLive: true,
   speechRate: 1.1,
   voiceURI: '',
+  voiceAccent: 'auto',
+  voiceGender: 'any',
   autoReadOnLoad: false,
   speakAiReplies: true,
   privacyShield: true,
