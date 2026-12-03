@@ -1,7 +1,14 @@
 import './styles/main.css';
 import { normalizeUrlInput } from '../shared/extractor.js';
-import { buildHomePage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+import { buildHomePage, buildPracticeExamPage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
 import { buildElementDirectorySpeech, matchPageElement, parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
+import {
+  formatExamReviewSpeech,
+  formatQuestionForSpeech,
+  generateStudyQuizFromPage,
+  gradeAndSummarizeSubmission,
+  parseExamVoiceReply,
+} from '../shared/exam-engine.js';
 import { platformBridge } from './platform/bridge.js';
 import {
   describeResolvedVoice,
@@ -283,12 +290,23 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   tab.error = null;
 
   if (parsed.type === 'internal') {
-    const page = parsed.url === 'navi://welcome' ? buildWelcomePage() : buildHomePage();
+    const page =
+      parsed.url === 'navi://welcome'
+        ? buildWelcomePage()
+        : parsed.url === 'navi://exam-practice'
+        ? buildPracticeExamPage()
+        : buildHomePage();
     tab.url = page.url;
     tab.title = page.title;
     tab.page = page;
     tab.activeParagraphIndex = page.url === 'navi://welcome' ? 1 : 0;
     tab.summaryBullets = summarizePage(page);
+    tab.examSession = {
+      active: Boolean(page.exam),
+      currentIndex: 0,
+      pendingAnswer: null,
+      pendingSubmit: false,
+    };
     if (pushHistory && tab.history[tab.historyIndex] !== page.url) {
       tab.history = tab.history.slice(0, tab.historyIndex + 1);
       tab.history.push(page.url);
@@ -297,6 +315,9 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
     syncTtsToActiveTab();
     state.statusText = `Opened ${page.title}`;
     renderAll();
+    if (page.exam) {
+      speakCurrentExamQuestion(`Exam opened: ${page.title}. ${page.exam.questions.length} questions.`);
+    }
     return;
   }
 
@@ -356,6 +377,12 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   tab.activeParagraphIndex = 0;
   tab.summaryBullets = summarizePage(res.page);
   tab.qaMessages = [];
+  tab.examSession = {
+    active: Boolean(res.page.exam),
+    currentIndex: 0,
+    pendingAnswer: null,
+    pendingSubmit: false,
+  };
 
   state.historyEntries.unshift({
     title: tab.title,
@@ -369,7 +396,9 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   state.statusText = `Loaded ${tab.title} • ${res.page.headings?.length || 0} headings • ${res.page.buttons?.length || 0} buttons • ${res.page.links?.length || 0} links`;
   renderAll();
 
-  if (autoSpeak ?? state.settings.autoReadOnLoad) {
+  if (res.page.exam) {
+    speakCurrentExamQuestion(`Exam detected: ${res.page.title}. ${res.page.exam.questions.length} questions.`);
+  } else if (autoSpeak ?? state.settings.autoReadOnLoad) {
     const briefing = res.page.siteOverview?.spokenBriefing || `Opened ${tab.title}.`;
     tts.speakThenPlay(briefing, 0);
   }
@@ -527,12 +556,300 @@ async function runSiteSearch(query) {
   await navigateTo(host ? `site:${host} ${query}` : query, { autoSpeak: true });
 }
 
-async function handleVoiceTranscript(transcript) {
-  const cmd = parseVoiceCommand(transcript);
+async function openLocalDocument() {
+  state.statusText = 'Opening file picker for PDF book, PowerPoint, or exam...';
+  renderToolbar(state);
+  const res = await platformBridge.openLocalFile();
+  if (!res?.ok) {
+    if (!res?.canceled && res?.error) {
+      state.statusText = `Could not open file: ${res.error}`;
+      renderToolbar(state);
+      tts.speakOneShot(state.statusText);
+    }
+    return;
+  }
+
   const tab = getActiveTab(state);
+  const page = res.page;
+  tts.stop(false);
+  tab.error = null;
+  tab.loading = false;
+  tab.page = page;
+  tab.url = page.url;
+  tab.title = page.title;
+  tab.activeParagraphIndex = 0;
+  tab.summaryBullets = summarizePage(page);
+  tab.qaMessages = [];
+  tab.examSession = {
+    active: Boolean(page.exam),
+    currentIndex: 0,
+    pendingAnswer: null,
+    pendingSubmit: false,
+  };
+
+  syncTtsToActiveTab();
+  state.statusText = `Opened ${page.title}`;
+  renderAll();
+
+  if (page.exam) {
+    speakCurrentExamQuestion(`Offline exam opened: ${page.title}. ${page.exam.questions.length} questions.`);
+  } else {
+    const briefing = page.siteOverview?.spokenBriefing || `Opened ${page.title}.`;
+    tts.speakThenPlay(briefing, 0);
+  }
+}
+
+function startStudyQuizFromActivePage() {
+  const tab = getActiveTab(state);
+  const quiz = generateStudyQuizFromPage(tab.page);
+  if (!quiz) {
+    const msg = 'Not enough text on this page to generate a study quiz. Open a PDF book, PowerPoint, or article first.';
+    state.statusText = msg;
+    renderToolbar(state);
+    tts.speakOneShot(msg);
+    return;
+  }
+  tab.page = { ...tab.page, exam: quiz };
+  tab.examSession = { active: true, currentIndex: 0, pendingAnswer: null, pendingSubmit: false };
+  renderReader(state);
+  speakCurrentExamQuestion(`Generated a ${quiz.questions.length}-question study quiz from ${tab.title}.`);
+}
+
+function speakCurrentExamQuestion(prefix = '') {
+  const tab = getActiveTab(state);
+  const exam = tab.page?.exam;
+  if (!exam?.questions?.length) return;
+  const idx = Math.max(0, Math.min(tab.examSession.currentIndex || 0, exam.questions.length - 1));
+  tab.examSession.currentIndex = idx;
+  const q = exam.questions[idx];
+  const speech = `${prefix ? prefix + ' ' : ''}${formatQuestionForSpeech(q, exam.questions.length)}`;
+  state.statusText = `Question ${q.index} of ${exam.questions.length}`;
+  renderToolbar(state);
+  tts.speakOneShot(speech);
+}
+
+function proposeExamAnswer(answer, label) {
+  const tab = getActiveTab(state);
+  if (!tab.page?.exam) return;
+  tab.examSession.pendingAnswer = { answer, label: label || answer };
+  tab.examSession.pendingSubmit = false;
+  const msg = `You selected ${tab.examSession.pendingAnswer.label}. Say confirm answer to record it, or say change answer.`;
+  state.statusText = msg;
+  renderReader(state);
+  renderToolbar(state);
+  tts.speakOneShot(msg);
+}
+
+function confirmExamAnswer() {
+  const tab = getActiveTab(state);
+  const exam = tab.page?.exam;
+  const pending = tab.examSession?.pendingAnswer;
+  if (!exam || !pending) return;
+
+  const idx = tab.examSession.currentIndex || 0;
+  const q = exam.questions[idx];
+  q.selectedAnswer = pending.answer;
+  q.confirmed = true;
+  tab.examSession.pendingAnswer = null;
+
+  if (webviewEl && platformBridge.isDesktopElectron && q.inputName) {
+    try {
+      const opt = q.options?.find((o) => o.key === pending.answer);
+      webviewEl.send('navi:fill-exam-answer', {
+        inputName: q.inputName,
+        answer: opt ? opt.value : pending.answer,
+        optionLabel: opt ? opt.label : '',
+      });
+    } catch {
+      // ignore if not in live webview
+    }
+  }
+
+  const nextIdx = idx + 1;
+  if (nextIdx < exam.questions.length) {
+    tab.examSession.currentIndex = nextIdx;
+    renderReader(state);
+    speakCurrentExamQuestion(`Recorded answer for question ${q.index}.`);
+  } else {
+    const doneMsg = `Recorded answer for question ${q.index}. All ${exam.questions.length} questions answered. Say review answers or submit exam.`;
+    state.statusText = doneMsg;
+    renderReader(state);
+    renderToolbar(state);
+    tts.speakOneShot(doneMsg);
+  }
+}
+
+function cancelExamAnswer() {
+  const tab = getActiveTab(state);
+  if (!tab.examSession) return;
+  tab.examSession.pendingAnswer = null;
+  renderReader(state);
+  speakCurrentExamQuestion('Answer cleared.');
+}
+
+function moveExamQuestion(deltaOrIndex, isAbsolute = false) {
+  const tab = getActiveTab(state);
+  const exam = tab.page?.exam;
+  if (!exam?.questions?.length) return;
+  const target = isAbsolute ? deltaOrIndex : (tab.examSession.currentIndex || 0) + deltaOrIndex;
+  if (target < 0 || target >= exam.questions.length) return;
+  tab.examSession.currentIndex = target;
+  tab.examSession.pendingAnswer = null;
+  tab.examSession.pendingSubmit = false;
+  renderReader(state);
+  speakCurrentExamQuestion();
+}
+
+function reviewExamAnswers() {
+  const tab = getActiveTab(state);
+  const speech = formatExamReviewSpeech(tab.page?.exam);
+  state.statusText = speech.slice(0, 100) + '...';
+  renderToolbar(state);
+  tts.speakOneShot(speech);
+}
+
+function requestExamSubmit() {
+  const tab = getActiveTab(state);
+  const exam = tab.page?.exam;
+  if (!exam) return;
+  const answered = exam.questions.filter((q) => q.confirmed).length;
+  tab.examSession.pendingSubmit = true;
+  tab.examSession.pendingAnswer = null;
+  const prompt = `Confirm exam submission: ${answered} of ${exam.questions.length} questions confirmed. Say confirm submit to finalize and submit, or say cancel.`;
+  state.statusText = prompt;
+  renderReader(state);
+  renderToolbar(state);
+  tts.speakOneShot(prompt);
+}
+
+async function confirmExamSubmit() {
+  const tab = getActiveTab(state);
+  const exam = tab.page?.exam;
+  if (!exam) return;
+
+  const receipt = gradeAndSummarizeSubmission(exam);
+  exam.submitted = true;
+  exam.submissionReceipt = receipt;
+  tab.examSession.pendingSubmit = false;
+  tab.examSession.active = false;
+
+  if (!exam.isOffline && webviewEl && platformBridge.isDesktopElectron) {
+    try {
+      webviewEl.send('navi:submit-exam-form');
+    } catch {
+      // ignore
+    }
+  }
+
+  await platformBridge.saveExamSubmission({
+    examTitle: exam.title,
+    url: exam.url,
+    ...receipt,
+    answers: exam.questions.map((q) => ({
+      question: q.prompt,
+      answer: q.selectedAnswer,
+      confirmed: q.confirmed,
+    })),
+  });
+
+  state.statusText = receipt.spokenReceipt;
+  renderReader(state);
+  renderToolbar(state);
+  tts.speakOneShot(receipt.spokenReceipt);
+}
+
+function restartExam() {
+  const tab = getActiveTab(state);
+  const exam = tab.page?.exam;
+  if (!exam) return;
+  exam.submitted = false;
+  exam.submissionReceipt = null;
+  exam.questions.forEach((q) => {
+    q.selectedAnswer = null;
+    q.confirmed = false;
+  });
+  tab.examSession = { active: true, currentIndex: 0, pendingAnswer: null, pendingSubmit: false };
+  renderReader(state);
+  speakCurrentExamQuestion('Restarted exam.');
+}
+
+async function handleVoiceTranscript(transcript) {
+  const tab = getActiveTab(state);
+
+  // Intercept exam answers, confirmations, and submission commands when Exam Mode is active
+  if (tab.page?.exam && tab.examSession?.active && !tab.page.exam.submitted) {
+    const currentQ = tab.page.exam.questions[tab.examSession.currentIndex || 0];
+    const examCmd = parseExamVoiceReply(
+      transcript,
+      currentQ,
+      Boolean(tab.examSession.pendingAnswer),
+      Boolean(tab.examSession.pendingSubmit)
+    );
+    if (examCmd) {
+      switch (examCmd.intent) {
+        case 'exam_propose_answer':
+          proposeExamAnswer(examCmd.answer, examCmd.label);
+          return;
+        case 'exam_confirm_answer':
+          confirmExamAnswer();
+          return;
+        case 'exam_cancel_answer':
+          cancelExamAnswer();
+          return;
+        case 'exam_repeat':
+          speakCurrentExamQuestion();
+          return;
+        case 'exam_next':
+          moveExamQuestion(1);
+          return;
+        case 'exam_prev':
+          moveExamQuestion(-1);
+          return;
+        case 'exam_goto':
+          moveExamQuestion(examCmd.index, true);
+          return;
+        case 'exam_review':
+          reviewExamAnswers();
+          return;
+        case 'exam_request_submit':
+          requestExamSubmit();
+          return;
+        case 'exam_confirm_submit':
+          await confirmExamSubmit();
+          return;
+        case 'exam_cancel_submit':
+          tab.examSession.pendingSubmit = false;
+          renderReader(state);
+          tts.speakOneShot('Submission cancelled. You can review or edit any question.');
+          return;
+        case 'exam_exit':
+          tab.examSession.active = false;
+          tts.speakOneShot('Paused exam mode.');
+          return;
+        default:
+          break;
+      }
+    }
+  }
+
+  const cmd = parseVoiceCommand(transcript);
   state.statusText = `Heard "${transcript}"`;
 
   switch (cmd.intent) {
+    case 'open_local_file':
+      await openLocalDocument();
+      return;
+    case 'exam_start':
+      if (tab.page?.exam) {
+        tab.examSession.active = true;
+        speakCurrentExamQuestion('Exam mode active.');
+      } else {
+        await navigateTo('navi://exam-practice');
+      }
+      return;
+    case 'study_quiz':
+      startStudyQuizFromActivePage();
+      return;
     case 'navigate':
       await navigateTo(cmd.target, { autoSpeak: true });
       break;
@@ -856,6 +1173,15 @@ function wireEventDelegation() {
       const q = (input?.value || '').trim();
       if (!q) return;
       runSiteSearch(q);
+      return;
+    }
+
+    if (e.target.id === 'exam-text-answer-form') {
+      e.preventDefault();
+      const input = document.getElementById('exam-text-input');
+      const val = (input?.value || '').trim();
+      if (!val) return;
+      proposeExamAnswer(val, val);
     }
   });
 
@@ -964,6 +1290,47 @@ function wireEventDelegation() {
           label: actionEl.dataset.btnLabel || '',
           href: actionEl.dataset.url || '',
         });
+        break;
+      case 'open-local-file':
+        openLocalDocument();
+        break;
+      case 'start-study-quiz':
+        startStudyQuizFromActivePage();
+        break;
+      case 'exam-propose':
+        proposeExamAnswer(actionEl.dataset.answer || '', actionEl.dataset.label || '');
+        break;
+      case 'exam-confirm':
+        confirmExamAnswer();
+        break;
+      case 'exam-cancel-answer':
+        cancelExamAnswer();
+        break;
+      case 'exam-repeat':
+        speakCurrentExamQuestion();
+        break;
+      case 'exam-prev':
+        moveExamQuestion(-1);
+        break;
+      case 'exam-next':
+        moveExamQuestion(1);
+        break;
+      case 'exam-review':
+        reviewExamAnswers();
+        break;
+      case 'exam-request-submit':
+        requestExamSubmit();
+        break;
+      case 'exam-confirm-submit':
+        confirmExamSubmit();
+        break;
+      case 'exam-cancel-submit':
+        tab.examSession.pendingSubmit = false;
+        renderReader(state);
+        tts.speakOneShot('Submission cancelled.');
+        break;
+      case 'exam-restart':
+        restartExam();
         break;
       case 'ai-quick':
         handleAiAction(actionEl.dataset.mode);
@@ -1094,6 +1461,12 @@ function wireEventDelegation() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
       e.preventDefault();
       closeTab(state.activeTabId);
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      openLocalDocument();
       return;
     }
 

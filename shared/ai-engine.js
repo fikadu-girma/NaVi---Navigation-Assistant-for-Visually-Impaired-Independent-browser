@@ -416,6 +416,19 @@ export function parseVoiceCommand(transcript) {
   if (/^(bookmark|bookmark page|save page)$/.test(text)) return { intent: 'bookmark_add' };
   if (/^(open settings|settings|accessibility settings|voice settings)$/.test(text)) return { intent: 'open_settings' };
 
+  if (/^(?:open (?:a )?(?:file|pdf|book|powerpoint|ppt|document|slides|offline exam)|browse files?)$/.test(text)) {
+    return { intent: 'open_local_file' };
+  }
+  if (/^(?:start exam|begin exam|take exam|exam mode|open exam mode)$/.test(text)) {
+    return { intent: 'exam_start' };
+  }
+  if (/^(?:practice exam|open practice exam)$/.test(text)) {
+    return { intent: 'navigate', target: 'navi://exam-practice' };
+  }
+  if (/^(?:quiz me|study quiz|generate quiz|practice quiz|test me)$/.test(text)) {
+    return { intent: 'study_quiz' };
+  }
+
   if (/^(?:use |switch to )?male voice$/.test(text)) return { intent: 'voice_gender', gender: 'male' };
   if (/^(?:use |switch to )?female voice$/.test(text)) return { intent: 'voice_gender', gender: 'female' };
   if (/^(?:use |switch to )?(?:any|default) voice$/.test(text)) return { intent: 'voice_gender', gender: 'any' };

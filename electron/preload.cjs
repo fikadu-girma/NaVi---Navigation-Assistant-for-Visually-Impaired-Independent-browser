@@ -14,5 +14,7 @@ contextBridge.exposeInMainWorld('naviNative', {
   saveState: (state) => ipcRenderer.invoke('navi:storage-save', state),
   setPrivacyShield: (enabled) => ipcRenderer.invoke('navi:set-privacy-shield', enabled),
   getWebviewPreloadPath: () => ipcRenderer.invoke('navi:get-webview-preload'),
+  openLocalFile: () => ipcRenderer.invoke('navi:open-local-file'),
+  saveExamSubmission: (receipt) => ipcRenderer.invoke('navi:save-exam-submission', receipt),
   windowControl: (action) => ipcRenderer.invoke('navi:window-control', action),
 });

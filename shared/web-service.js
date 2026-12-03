@@ -1,5 +1,8 @@
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { parseLegacyPptBuffer, parsePdfBuffer, parsePptxBuffer } from './document-reader.js';
+import { extractExamFromDocument } from './exam-engine.js';
 import { extractPageFromDocument, stripTrackingParams } from './extractor.js';
 
 const STANDARD_USER_AGENT =
@@ -69,6 +72,28 @@ export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl
 
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
     const finalUrl = stripTrackingParams(response.url || targetUrl);
+    const lowerUrl = finalUrl.toLowerCase();
+
+    if (contentType.includes('application/pdf') || lowerUrl.endsWith('.pdf')) {
+      const buf = await response.arrayBuffer();
+      const name = decodeURIComponent(finalUrl.split('/').pop() || 'Document.pdf');
+      return await parsePdfBuffer(buf, name, pdfjsLib);
+    }
+
+    if (
+      contentType.includes('officedocument.presentationml.presentation') ||
+      lowerUrl.endsWith('.pptx')
+    ) {
+      const buf = await response.arrayBuffer();
+      const name = decodeURIComponent(finalUrl.split('/').pop() || 'Presentation.pptx');
+      return await parsePptxBuffer(buf, name, (xml) => parseHTML(xml).document);
+    }
+
+    if (contentType.includes('application/vnd.ms-powerpoint') || lowerUrl.endsWith('.ppt')) {
+      const buf = await response.arrayBuffer();
+      const name = decodeURIComponent(finalUrl.split('/').pop() || 'Presentation.ppt');
+      return parseLegacyPptBuffer(buf, name);
+    }
 
     if (contentType.includes('application/json') || contentType.startsWith('text/plain')) {
       const rawText = await response.text();
@@ -81,6 +106,9 @@ export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl
         headings: [{ id: 'heading-1', level: 2, text: 'Document content', blockIndex: 0 }],
         landmarks: [{ role: 'main', label: 'Plain text document' }],
         images: [],
+        icons: [],
+        buttons: [],
+        forms: [],
         links: [],
         blocks: [
           { id: 'block-1', headingId: 'heading-1', type: 'heading', level: 2, text: 'Document content', sectionTitle: 'Document content' },
@@ -99,7 +127,10 @@ export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl
     } catch {
       // ignore if read-only
     }
-    return extractPageFromDocument(document, finalUrl, Readability);
+    const page = extractPageFromDocument(document, finalUrl, Readability);
+    const exam = extractExamFromDocument(document, finalUrl);
+    if (exam) page.exam = exam;
+    return page;
   } catch (err) {
     if (isWikipedia) {
       const wikiPage = await fetchWikipediaViaApi(parsedUrl, fetchImpl).catch(() => null);

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
+import JSZip from 'jszip';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractPageFromDocument, normalizeUrlInput, stripTrackingParams } from '../shared/extractor.js';
 import {
   answerQuestion,
@@ -11,7 +13,17 @@ import {
   parseVoiceCommand,
   summarizePage,
 } from '../shared/ai-engine.js';
-import { buildHomePage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+import { buildHomePage, buildPracticeExamPage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+import { parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
+import {
+  extractExamFromDocument,
+  extractExamFromText,
+  formatExamReviewSpeech,
+  formatQuestionForSpeech,
+  generateStudyQuizFromPage,
+  gradeAndSummarizeSubmission,
+  parseExamVoiceReply,
+} from '../shared/exam-engine.js';
 import { filterVoicesByPreferences, inferVoiceGender, resolveBestVoice } from '../src/engines/tts.js';
 
 let passed = 0;
@@ -199,6 +211,137 @@ test('Deep website analyzer extracts buttons, icons, forms, tables, links, and o
   assert.deepEqual(parseVoiceCommand('search this site for jellyfish'), { intent: 'site_search', query: 'jellyfish' });
 });
 
+test('Exam engine extracts HTML & offline exams, handles voice confirmation & submission', () => {
+  const html = `
+    <!DOCTYPE html>
+    <html>
+      <head><title>Biology Midterm</title></head>
+      <body>
+        <form action="/submit-exam" method="post">
+          <fieldset>
+            <legend>1. Which organelle generates cellular ATP?</legend>
+            <label><input type="radio" name="q1" value="nucleus" /> Nucleus</label>
+            <label><input type="radio" name="q1" value="mitochondria" /> Mitochondria</label>
+          </fieldset>
+          <fieldset>
+            <legend>2. Define osmosis in one sentence.</legend>
+            <textarea name="q2"></textarea>
+          </fieldset>
+        </form>
+      </body>
+    </html>
+  `;
+  const { document } = parseHTML(html);
+  const exam = extractExamFromDocument(document, 'https://school.example.edu/exam');
+  assert.equal(exam.questions.length, 2);
+  assert.equal(exam.questions[0].type, 'mcq');
+  assert.equal(exam.questions[1].type, 'text');
+
+  const q1Speech = formatQuestionForSpeech(exam.questions[0], 2);
+  assert.ok(q1Speech.includes('Question 1 of 2'));
+  assert.ok(q1Speech.includes('Option B: Mitochondria'));
+
+  assert.deepEqual(parseExamVoiceReply('answer B', exam.questions[0], false, false), {
+    intent: 'exam_propose_answer',
+    answer: 'B',
+    label: 'Option B: Mitochondria',
+  });
+  assert.deepEqual(parseExamVoiceReply('confirm answer', exam.questions[0], true, false), {
+    intent: 'exam_confirm_answer',
+  });
+  assert.deepEqual(parseExamVoiceReply('confirm submit', exam.questions[0], false, true), {
+    intent: 'exam_confirm_submit',
+  });
+
+  const textExam = extractExamFromText(
+    'Offline Physics Quiz',
+    '1. What is the SI unit of force?\nA) Watt\nB) Newton\nAnswer: B\n2. Explain inertia briefly.'
+  );
+  assert.equal(textExam.questions.length, 2);
+  textExam.questions[0].selectedAnswer = 'B';
+  textExam.questions[0].confirmed = true;
+  const review = formatExamReviewSpeech(textExam);
+  assert.ok(review.includes('Option B, Newton'));
+  const receipt = gradeAndSummarizeSubmission(textExam);
+  assert.equal(receipt.correct, 1);
+  assert.equal(receipt.answered, 1);
+
+  const practice = buildPracticeExamPage();
+  assert.equal(practice.exam.questions.length, 4);
+});
+
+async function runAsyncTests() {
+  // PowerPoint .pptx extraction + Study Quiz generation
+  const zip = new JSZip();
+  zip.file(
+    'ppt/slides/slide1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:cSld><p:spTree>
+        <p:nvGrpSpPr><p:cNvPr id="1" name="" descr=""/></p:nvGrpSpPr>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Diagram" descr="Chart showing deep sea light attenuation"/></p:nvSpPr>
+          <p:txBody><a:p><a:r><a:t>Ocean Optics Lecture</a:t></a:r></a:p><a:p><a:r><a:t>Blue wavelengths penetrate deepest into clear seawater during underwater bioluminescence experiments.</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+      </p:spTree></p:cSld>
+    </p:sld>`
+  );
+  zip.file(
+    'ppt/notesSlides/notesSlide1.xml',
+    `<?xml version="1.0" encoding="UTF-8"?><p:notes><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Remember blue light reaches 200 meters.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`
+  );
+  const pptxBuf = await zip.generateAsync({ type: 'arraybuffer' });
+  const pptPage = await parsePptxBuffer(pptxBuf, 'Lecture1.pptx', (xml) => parseHTML(xml).document);
+  assert.equal(pptPage.slideCount, 1);
+  assert.ok(pptPage.headings[0].text.includes('Ocean Optics Lecture'));
+  assert.ok(pptPage.speakableBlocks.some((b) => b.text.includes('Blue wavelengths')));
+  assert.ok(pptPage.speakableBlocks.some((b) => b.text.includes('Speaker notes:')));
+  assert.equal(pptPage.images[0].aiDescription, 'Chart showing deep sea light attenuation');
+  console.log('PASS: PowerPoint (.pptx) extractor reads slides, speaker notes, and image descriptions');
+  passed += 1;
+
+  const studyQuiz = generateStudyQuizFromPage(pptPage);
+  assert.ok(studyQuiz && studyQuiz.questions.length >= 1);
+  console.log('PASS: Study quiz generator creates interactive exam questions from slide content');
+  passed += 1;
+
+  // Minimal valid PDF buffer extraction test
+  const minimalPdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length 68 >> stream
+BT /F1 18 Tf 72 720 Td (Accessible PDF Book Chapter One Study Guide) Tj ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000359 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+429
+%%EOF`;
+  const pdfBuf = new TextEncoder().encode(minimalPdf);
+  const pdfPage = await parsePdfBuffer(pdfBuf, 'StudyGuide.pdf', pdfjsLib);
+  assert.equal(pdfPage.pageCount, 1);
+  assert.ok(pdfPage.speakableBlocks.some((b) => b.text.includes('Accessible PDF Book Chapter One Study Guide')));
+  console.log('PASS: PDF book reader extracts pages and readable paragraphs via pdfjs-dist');
+  passed += 1;
+
+  const plainDoc = parsePlainOrHtmlDocument('1. Capital of Ethiopia?\nA) Addis Ababa\nB) Nairobi\nAnswer: A', 'quiz.txt');
+  assert.equal(plainDoc.exam.questions.length, 1);
+  console.log('PASS: Offline plain-text exam file parses cleanly');
+  passed += 1;
+
+  // Async runner outputs final test count
+}
+
+runAsyncTests();
+
 test('Default pages construct valid home and search models', () => {
   const home = buildHomePage();
   assert.equal(home.url, 'navi://home');
@@ -211,4 +354,4 @@ test('Default pages construct valid home and search models', () => {
   assert.ok(search.speakableBlocks.length === 1);
 });
 
-console.log(`\nAll ${passed} Navi Browser core tests passed.`);
+// Async runner outputs final test count

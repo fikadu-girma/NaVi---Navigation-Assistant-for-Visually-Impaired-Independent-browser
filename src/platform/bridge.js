@@ -1,7 +1,10 @@
 import { extractPageFromDocument, stripTrackingParams } from '../../shared/extractor.js';
+import { extractExamFromDocument } from '../../shared/exam-engine.js';
+import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../../shared/document-reader.js';
 import { answerQuestion, explainSimply, extractKeyTerms, summarizePage } from '../../shared/ai-engine.js';
 
 const STORAGE_KEY = 'navi-browser-state-v1';
+const EXAM_SUBMISSIONS_KEY = 'navi-exam-submissions-v1';
 
 export function detectRuntime() {
   if (typeof window !== 'undefined' && window.naviNative?.isDesktop) {
@@ -42,6 +45,8 @@ export const platformBridge = {
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const page = extractPageFromDocument(doc, res.url || cleanUrl);
+        const exam = extractExamFromDocument(doc, res.url || cleanUrl);
+        if (exam) page.exam = exam;
         return { ok: true, page };
       } catch (err) {
         return { ok: false, error: err.message || 'Unable to load webpage on mobile.' };
@@ -203,5 +208,65 @@ export const platformBridge = {
       return window.naviNative.getWebviewPreloadPath();
     }
     return '';
+  },
+
+  async openLocalFile() {
+    if (this.isDesktopElectron) {
+      return window.naviNative.openLocalFile();
+    }
+
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.pdf,.pptx,.ppt,.txt,.md,.json,.html,.htm';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) {
+          resolve({ ok: false, canceled: true });
+          return;
+        }
+        try {
+          const name = file.name;
+          const lower = name.toLowerCase();
+          const buffer = await file.arrayBuffer();
+          let page;
+
+          if (lower.endsWith('.pdf')) {
+            const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+            pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+              'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+              import.meta.url
+            ).toString();
+            page = await parsePdfBuffer(buffer, name, pdfjsLib);
+          } else if (lower.endsWith('.pptx')) {
+            page = await parsePptxBuffer(buffer, name, (xml) => new DOMParser().parseFromString(xml, 'text/xml'));
+          } else if (lower.endsWith('.ppt')) {
+            page = parseLegacyPptBuffer(buffer, name);
+          } else {
+            const text = new TextDecoder('utf-8').decode(buffer);
+            page = parsePlainOrHtmlDocument(text, name, (html) => new DOMParser().parseFromString(html, 'text/html'));
+          }
+
+          resolve({ ok: true, page });
+        } catch (err) {
+          resolve({ ok: false, error: err.message || 'Unable to parse selected file.' });
+        }
+      };
+      input.click();
+    });
+  },
+
+  async saveExamSubmission(receipt) {
+    try {
+      const existing = JSON.parse(localStorage.getItem(EXAM_SUBMISSIONS_KEY) || '[]');
+      existing.unshift(receipt);
+      localStorage.setItem(EXAM_SUBMISSIONS_KEY, JSON.stringify(existing.slice(0, 100)));
+    } catch {
+      // ignore storage quota errors
+    }
+    if (this.isDesktopElectron) {
+      return window.naviNative.saveExamSubmission(receipt);
+    }
+    return { ok: true };
   },
 };

@@ -21,6 +21,12 @@ export function createTab(initialUrl = 'navi://home', customPage = null) {
     page,
     activeParagraphIndex: isWelcome ? 1 : 0,
     summaryBullets: summarizePage(page),
+    examSession: {
+      active: Boolean(page.exam),
+      currentIndex: 0,
+      pendingAnswer: null, // { answer, label }
+      pendingSubmit: false,
+    },
     qaMessages: isWelcome
       ? [
           { role: 'user', text: 'How do deep-sea fish use light to hunt?' },

@@ -1,7 +1,10 @@
-import { app, BrowserWindow, ipcMain, net, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, session, shell } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseHTML } from 'linkedom';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
 import { fetchAndExtractPage, searchWeb } from '../shared/web-service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -219,6 +222,61 @@ app.whenReady().then(() => {
 
   ipcMain.handle('navi:get-webview-preload', () => {
     return `file://${WEBVIEW_PRELOAD_PATH.replace(/\\/g, '/')}`;
+  });
+
+  ipcMain.handle('navi:open-local-file', async () => {
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Open PDF Book, PowerPoint, or Offline Exam',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Books, Presentations & Exams', extensions: ['pdf', 'pptx', 'ppt', 'txt', 'md', 'json', 'html', 'htm'] },
+          { name: 'PDF Documents', extensions: ['pdf'] },
+          { name: 'PowerPoint Presentations', extensions: ['pptx', 'ppt'] },
+          { name: 'Text / Exam Files', extensions: ['txt', 'md', 'json', 'html', 'htm'] },
+        ],
+      });
+      if (result.canceled || !result.filePaths?.length) {
+        return { ok: false, canceled: true };
+      }
+
+      const filePath = result.filePaths[0];
+      const fileName = path.basename(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      const buffer = await fs.readFile(filePath);
+
+      let page;
+      if (ext === '.pdf') {
+        page = await parsePdfBuffer(buffer, fileName, pdfjsLib);
+      } else if (ext === '.pptx') {
+        page = await parsePptxBuffer(buffer, fileName, (xml) => parseHTML(xml).document);
+      } else if (ext === '.ppt') {
+        page = parseLegacyPptBuffer(buffer, fileName);
+      } else {
+        page = parsePlainOrHtmlDocument(buffer.toString('utf-8'), fileName, (html) => parseHTML(html).document);
+      }
+
+      return { ok: true, page, filePath };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Unable to open file.' };
+    }
+  });
+
+  ipcMain.handle('navi:save-exam-submission', async (_event, receipt) => {
+    try {
+      const file = path.join(app.getPath('userData'), 'navi-exam-submissions.json');
+      let list = [];
+      try {
+        list = JSON.parse(await fs.readFile(file, 'utf-8'));
+      } catch {
+        list = [];
+      }
+      list.unshift(receipt);
+      await fs.writeFile(file, JSON.stringify(list.slice(0, 100), null, 2), 'utf-8');
+      return { ok: true, path: file };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   });
 
   ipcMain.handle('navi:window-control', (_event, action) => {

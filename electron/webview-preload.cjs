@@ -330,3 +330,35 @@ ipcRenderer.on('navi:highlight-block', (_event, blockId) => {
 ipcRenderer.on('navi:apply-a11y-styles', (_event, opts) => {
   applyA11yStyles(opts);
 });
+
+ipcRenderer.on('navi:fill-exam-answer', (_event, { inputName, answer, optionLabel }) => {
+  if (!inputName) return;
+  const inputs = [...document.querySelectorAll(`[name="${CSS.escape(inputName)}"]`)];
+  for (const inp of inputs) {
+    const type = (inp.type || inp.tagName.toLowerCase()).toLowerCase();
+    if (type === 'radio' || type === 'checkbox') {
+      const lbl = resolveLabel(inp.closest('label') || document.querySelector(`label[for="${inp.id}"]`) || inp);
+      const valMatch = (inp.value || '').toLowerCase() === String(answer || '').toLowerCase();
+      const lblMatch = optionLabel && lbl.toLowerCase().includes(optionLabel.toLowerCase());
+      if (valMatch || lblMatch) {
+        inp.checked = true;
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        inp.dispatchEvent(new Event('click', { bubbles: true }));
+      }
+    } else {
+      inp.value = String(answer || '');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+});
+
+ipcRenderer.on('navi:submit-exam-form', () => {
+  const submitBtn = document.querySelector('button[type="submit"], input[type="submit"]');
+  if (submitBtn) {
+    submitBtn.click();
+    return;
+  }
+  const form = document.querySelector('form');
+  if (form) form.submit();
+});

@@ -39,6 +39,13 @@ export const QUICK_SITES = [
     category: 'Accessibility',
   },
   {
+    title: 'Practice Voice Exam (Offline Mode)',
+    url: 'navi://exam-practice',
+    displayUrl: 'navi://exam-practice',
+    description: 'Take an interactive voice-guided exam with ordered questions, spoken confirmation, and submission.',
+    category: 'Exam',
+  },
+  {
     title: 'Project Gutenberg',
     url: 'https://www.gutenberg.org',
     displayUrl: 'gutenberg.org',
@@ -46,6 +53,118 @@ export const QUICK_SITES = [
     category: 'Books',
   },
 ];
+
+export function buildPracticeExamPage() {
+  const exam = {
+    title: 'Marine Science & Accessibility Practice Exam',
+    url: 'navi://exam-practice',
+    isOffline: true,
+    submitted: false,
+    submissionReceipt: null,
+    questions: [
+      {
+        index: 1,
+        id: 'q-1',
+        prompt: 'Which wavelengths of bioluminescent light travel farthest through deep ocean water?',
+        type: 'mcq',
+        inputName: 'q-1',
+        options: [
+          { key: 'A', label: 'Red and infrared light', value: 'A' },
+          { key: 'B', label: 'Blue and green light', value: 'B' },
+          { key: 'C', label: 'Ultraviolet light only', value: 'C' },
+          { key: 'D', label: 'Yellow microwave bands', value: 'D' },
+        ],
+        correctAnswer: 'B',
+        selectedAnswer: null,
+        confirmed: false,
+      },
+      {
+        index: 2,
+        id: 'q-2',
+        prompt: 'Approximately what percentage of deep-sea animals produce their own light below the sunlit zone?',
+        type: 'mcq',
+        inputName: 'q-2',
+        options: [
+          { key: 'A', label: 'Less than 10 percent', value: 'A' },
+          { key: 'B', label: 'Around 25 percent', value: 'B' },
+          { key: 'C', label: 'More than 75 percent', value: 'C' },
+          { key: 'D', label: 'Exactly 50 percent', value: 'D' },
+        ],
+        correctAnswer: 'C',
+        selectedAnswer: null,
+        confirmed: false,
+      },
+      {
+        index: 3,
+        id: 'q-3',
+        prompt: 'How do hatchetfish avoid being spotted from below by predators?',
+        type: 'mcq',
+        inputName: 'q-3',
+        options: [
+          { key: 'A', label: 'Counter-illumination matching faint light from above', value: 'A' },
+          { key: 'B', label: 'Burying inside ocean sand', value: 'B' },
+          { key: 'C', label: 'Swimming near surface coral reefs', value: 'C' },
+          { key: 'D', label: 'Producing loud sonar pulses', value: 'D' },
+        ],
+        correctAnswer: 'A',
+        selectedAnswer: null,
+        confirmed: false,
+      },
+      {
+        index: 4,
+        id: 'q-4',
+        prompt: 'In one sentence, explain why a glowing lure helps an anglerfish survive in total darkness.',
+        type: 'text',
+        inputName: 'q-4',
+        options: [],
+        correctAnswer: null,
+        selectedAnswer: null,
+        confirmed: false,
+      },
+    ],
+  };
+
+  return {
+    url: 'navi://exam-practice',
+    title: exam.title,
+    siteName: 'Navi Offline Exam Mode',
+    byline: `${exam.questions.length} ordered questions • Speak answers, confirm aloud, and submit`,
+    isSecure: true,
+    headings: [{ id: 'heading-1', level: 2, text: 'Exam instructions', blockIndex: 0 }],
+    landmarks: [{ role: 'main', label: 'Exam workspace' }],
+    images: [],
+    icons: [],
+    buttons: [],
+    forms: [],
+    links: [{ index: 1, text: 'Return to Navi Start Page', href: 'navi://home', region: 'Navigation' }],
+    blocks: [
+      {
+        id: 'block-1',
+        headingId: 'heading-1',
+        type: 'heading',
+        level: 2,
+        text: 'Exam instructions',
+        sectionTitle: 'Exam instructions',
+      },
+      {
+        id: 'block-2',
+        type: 'paragraph',
+        text: 'Navi Exam Mode reads each question in order. Speak your answer (for example, "answer B"), confirm it when Navi repeats your choice, and say "submit exam" after finishing all questions.',
+        sectionTitle: 'Exam instructions',
+        links: [],
+      },
+    ],
+    exam,
+    siteOverview: {
+      summaryLine: `${exam.title}. ${exam.questions.length} questions ready in order.`,
+      inventoryLine: `Voice-guided exam with answer confirmation and submission tracking.`,
+      spokenBriefing: `Exam opened: ${exam.title}. ${exam.questions.length} questions in order. Starting Question 1.`,
+    },
+    get speakableBlocks() {
+      return this.blocks.filter((b) => b.type === 'paragraph');
+    },
+  };
+}
 
 export function buildWelcomePage() {
   return {

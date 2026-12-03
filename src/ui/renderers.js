@@ -330,6 +330,17 @@ export function renderToolbar(state) {
 
       <button
         type="button"
+        data-action="open-local-file"
+        aria-label="Open PDF book, PowerPoint, or offline exam file (Ctrl+O)"
+        title="Open PDF, PowerPoint, or Exam file (Ctrl+O)"
+        class="inline-flex items-center justify-center gap-1 min-h-10 sm:min-h-11 px-gutter-sm sm:px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm"
+      >
+        <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">folder_open</span>
+        <span class="hidden xl:inline">Open PDF / PPT</span>
+      </button>
+
+      <button
+        type="button"
         data-action="toggle-bookmark"
         aria-pressed="${isBookmarked}"
         aria-label="${isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}"
@@ -644,6 +655,18 @@ export function renderReader(state) {
   const quickDestinationsHtml = page.isHomePage
     ? `
       <section aria-label="Quick accessible destinations" class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+        <button
+          type="button"
+          data-action="open-local-file"
+          class="sm:col-span-2 text-left rounded-lg bg-light-secondary-container dark:bg-dark-secondary-container border-2 border-light-secondary dark:border-dark-secondary p-gutter-md flex items-center justify-between gap-gutter-md hover:opacity-95"
+        >
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-light-on-secondary-container dark:text-dark-on-secondary-container">PDF BOOKS • POWERPOINT (.PPTX/.PPT) • OFFLINE EXAMS</span>
+            <h3 class="font-title text-title-lg text-light-on-secondary-container dark:text-dark-on-secondary-container">Open a PDF Book, PowerPoint Slides, or Exam File</h3>
+            <p class="font-body text-body-sm text-light-on-secondary-container dark:text-dark-on-secondary-container">Press Ctrl+O or say "open file" to study books, slides, and speaker notes aloud or generate a practice voice quiz.</p>
+          </div>
+          <span class="material-symbols-outlined text-display-lg text-light-on-secondary-container dark:text-dark-on-secondary-container shrink-0" aria-hidden="true">menu_book</span>
+        </button>
         ${QUICK_SITES.map(
           (site) => `
           <button
@@ -712,6 +735,9 @@ export function renderReader(state) {
                 </button>`
               : ''
           }
+          <button type="button" data-action="start-study-quiz" class="min-h-9 px-gutter-md rounded-full bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-sm hover:opacity-95">
+            Quiz me on this content
+          </button>
         </div>
       </section>
     `
@@ -821,6 +847,8 @@ export function renderReader(state) {
     `
     : '';
 
+  const examPanelHtml = renderExamSection(tab);
+
   reader.innerHTML = `
     <header class="flex flex-col gap-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant">
       <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
@@ -839,6 +867,7 @@ export function renderReader(state) {
       }
     </header>
 
+    ${examPanelHtml}
     ${siteOverviewCardHtml}
     ${siteSearchHtml}
     ${quickDestinationsHtml}
@@ -846,6 +875,164 @@ export function renderReader(state) {
       ${blocksHtml}
     </div>
     ${pageInteractiveFooter}
+  `;
+}
+
+function renderExamSection(tab) {
+  const exam = tab.page?.exam;
+  if (!exam || !exam.questions?.length) return '';
+
+  const session = tab.examSession || { active: false, currentIndex: 0, pendingAnswer: null, pendingSubmit: false };
+  const total = exam.questions.length;
+  const idx = Math.max(0, Math.min(session.currentIndex || 0, total - 1));
+  const q = exam.questions[idx];
+  const answeredCount = exam.questions.filter((item) => item.confirmed).length;
+
+  if (exam.submitted && exam.submissionReceipt) {
+    const r = exam.submissionReceipt;
+    return `
+      <section aria-label="Exam submission confirmation" class="rounded-lg bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container border-2 border-light-tertiary dark:border-dark-tertiary p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">task_alt</span>
+          <h2 class="font-headline text-headline-md">Exam Submitted</h2>
+        </div>
+        <p class="font-body text-body-lg">${escapeHtml(r.spokenReceipt)}</p>
+        <div class="flex flex-wrap gap-gutter-sm">
+          <button type="button" data-action="speak-text" data-speak="${escapeHtml(r.spokenReceipt)}" class="min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface font-label text-label-md">
+            Hear receipt again
+          </button>
+          <button type="button" data-action="exam-restart" class="min-h-11 px-gutter-md rounded-full border border-current font-label text-label-md">
+            Retake exam
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  const optionsHtml =
+    q.options && q.options.length > 0
+      ? `<div class="grid grid-cols-1 gap-gutter-xs" role="radiogroup" aria-label="Answer choices for question ${q.index}">
+          ${q.options
+            .map((opt) => {
+              const isConfirmed = q.confirmed && q.selectedAnswer === opt.key;
+              const isPending = session.pendingAnswer?.answer === opt.key;
+              return `
+                <button
+                  type="button"
+                  data-action="exam-propose"
+                  data-answer="${escapeHtml(opt.key)}"
+                  data-label="${escapeHtml(`Option ${opt.key}: ${opt.label}`)}"
+                  aria-pressed="${isConfirmed || isPending}"
+                  class="text-left min-h-12 px-gutter-md py-gutter-sm rounded-md border-2 flex items-center justify-between gap-gutter-sm transition-colors ${
+                    isConfirmed
+                      ? 'bg-light-tertiary-container/20 border-light-tertiary dark:border-dark-tertiary'
+                      : isPending
+                      ? 'bg-light-primary-container/15 border-light-primary dark:border-dark-primary'
+                      : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary'
+                  }"
+                >
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+                    <strong class="font-mono">${escapeHtml(opt.key)}.</strong> ${escapeHtml(opt.label)}
+                  </span>
+                  ${
+                    isConfirmed
+                      ? '<span class="font-label text-label-sm text-light-tertiary dark:text-dark-tertiary">Confirmed</span>'
+                      : isPending
+                      ? '<span class="font-label text-label-sm text-light-primary dark:text-dark-primary">Pending confirmation</span>'
+                      : ''
+                  }
+                </button>
+              `;
+            })
+            .join('')}
+        </div>`
+      : `<form id="exam-text-answer-form" class="flex flex-wrap gap-gutter-sm">
+          <input id="exam-text-input" type="text" value="${escapeHtml(session.pendingAnswer?.answer || q.selectedAnswer || '')}" aria-label="Answer for question ${q.index}" placeholder="Speak 'answer ...' or type your answer" class="flex-1 min-w-[200px] min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
+          <button type="submit" class="min-h-11 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md">Set answer</button>
+        </form>`;
+
+  const pendingBannerHtml = session.pendingAnswer
+    ? `
+      <div role="alert" class="rounded-md bg-light-primary/10 dark:bg-dark-primary/15 border-2 border-light-primary dark:border-dark-primary p-gutter-md flex flex-wrap items-center justify-between gap-gutter-sm">
+        <p class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+          Pending answer: <strong>${escapeHtml(session.pendingAnswer.label)}</strong> — Say <code>"confirm answer"</code> to record it.
+        </p>
+        <div class="flex gap-gutter-xs">
+          <button type="button" data-action="exam-confirm" class="min-h-10 px-gutter-md rounded-full bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-sm">
+            Confirm &amp; Next
+          </button>
+          <button type="button" data-action="exam-cancel-answer" class="min-h-10 px-gutter-md rounded-full border border-light-outline dark:border-dark-outline font-label text-label-sm">
+            Change answer
+          </button>
+        </div>
+      </div>
+    `
+    : '';
+
+  const submitConfirmBannerHtml = session.pendingSubmit
+    ? `
+      <div role="alert" class="rounded-md bg-light-secondary-container dark:bg-dark-secondary-container border-2 border-light-secondary dark:border-dark-secondary p-gutter-md flex flex-wrap items-center justify-between gap-gutter-sm">
+        <p class="font-label text-label-md text-light-on-secondary-container dark:text-dark-on-secondary-container">
+          Ready to submit exam (${answeredCount} of ${total} answered). Say <code>"confirm submit"</code> to submit.
+        </p>
+        <div class="flex gap-gutter-xs">
+          <button type="button" data-action="exam-confirm-submit" class="min-h-10 px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm">
+            Confirm Submit
+          </button>
+          <button type="button" data-action="exam-cancel-submit" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-sm">
+            Cancel
+          </button>
+        </div>
+      </div>
+    `
+    : '';
+
+  return `
+    <section aria-label="Voice-guided exam workspace" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border-2 border-light-primary dark:border-dark-primary p-gutter-lg flex flex-col gap-gutter-md">
+      <header class="flex flex-wrap items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-light-primary dark:text-dark-primary text-title-lg" aria-hidden="true">assignment</span>
+          <div>
+            <h2 class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Voice-Guided Exam Mode</h2>
+            <p class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+              Question ${q.index} of ${total} • ${answeredCount} confirmed
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-gutter-xs">
+          <button type="button" data-action="exam-repeat" class="min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
+            Read question
+          </button>
+          <button type="button" data-action="exam-review" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
+            Review answers
+          </button>
+        </div>
+      </header>
+
+      <div class="flex flex-col gap-gutter-sm">
+        <h3 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
+          ${q.index}. ${escapeHtml(q.prompt)}
+        </h3>
+        ${optionsHtml}
+      </div>
+
+      ${pendingBannerHtml}
+      ${submitConfirmBannerHtml}
+
+      <footer class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
+        <div class="flex gap-gutter-xs">
+          <button type="button" data-action="exam-prev" ${idx === 0 ? 'disabled' : ''} class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm disabled:opacity-40">
+            Previous question
+          </button>
+          <button type="button" data-action="exam-next" ${idx >= total - 1 ? 'disabled' : ''} class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm disabled:opacity-40">
+            Next question
+          </button>
+        </div>
+        <button type="button" data-action="exam-request-submit" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">
+          Submit exam
+        </button>
+      </footer>
+    </section>
   `;
 }
 
@@ -1029,14 +1216,16 @@ export function renderModal(state, voices = []) {
       </form>
       <div class="flex flex-wrap gap-gutter-xs">
         ${[
+          'open file',
+          'practice exam',
+          'answer B',
+          'confirm answer',
+          'submit exam',
+          'quiz me',
           'read overview',
           'read buttons',
           'read links',
           'read images and icons',
-          'read everything',
-          'open link 1',
-          'male voice',
-          'british accent',
         ]
           .map(
             (cmd) => `
