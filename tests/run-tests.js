@@ -5,7 +5,7 @@ import { Readability } from '@mozilla/readability';
 import JSZip from 'jszip';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractPageFromDocument, normalizeUrlInput, stripTrackingParams } from '../shared/extractor.js';
-import { fetchAndExtractPage, submitOnlineExam } from '../shared/web-service.js';
+import { detectSocialPlatform, extractYouTubeVideoId, fetchAndExtractPage, parseYouTubeSearchHtml, submitOnlineExam } from '../shared/web-service.js';
 import {
   answerQuestion,
   buildElementDirectorySpeech,
@@ -15,7 +15,7 @@ import {
   parseVoiceCommand,
   summarizePage,
 } from '../shared/ai-engine.js';
-import { buildHomePage, buildPracticeExamPage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+import { buildGuidePage, buildHomePage, buildPracticeExamPage, buildSearchResultsPage, buildWelcomePage, buildYouTubeSearchPage, NAVIGATION_GUIDE_SECTIONS } from '../shared/default-pages.js';
 import { parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
 import {
   extractExamFromDocument,
@@ -26,7 +26,14 @@ import {
   gradeAndSummarizeSubmission,
   parseExamVoiceReply,
 } from '../shared/exam-engine.js';
-import { filterVoicesByPreferences, inferVoiceGender, resolveBestVoice } from '../src/engines/tts.js';
+import {
+  filterVoicesByPreferences,
+  inferVoiceGender,
+  MAX_SPEECH_SPEED,
+  MIN_SPEECH_SPEED,
+  resolveBestVoice,
+  SPEECH_SPEEDS,
+} from '../src/engines/tts.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -429,6 +436,64 @@ test('Default pages construct valid home and search models', () => {
   ]);
   assert.equal(search.searchResults.length, 1);
   assert.ok(search.speakableBlocks.length === 1);
+
+  assert.equal(MIN_SPEECH_SPEED, 0.5);
+  assert.equal(MAX_SPEECH_SPEED, 2.0);
+  assert.equal(SPEECH_SPEEDS[0], 0.5);
+  assert.equal(SPEECH_SPEEDS[SPEECH_SPEEDS.length - 1], 2.0);
+
+  const guide = buildGuidePage();
+  assert.equal(guide.url, 'navi://guide');
+  assert.ok(NAVIGATION_GUIDE_SECTIONS.length >= 4);
+  assert.ok(guide.speakableBlocks.some((b) => b.text.includes('Arrow Down')));
+  assert.deepEqual(parseVoiceCommand('open guide'), { intent: 'open_guide' });
+});
+
+test('YouTube, Social Media, Video Speed, Seek, and Sleep Timer voice commands parse cleanly', () => {
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://youtu.be/abc123XYZ'), 'abc123XYZ');
+  assert.equal(detectSocialPlatform('https://www.tiktok.com/@creator/video/1'), 'tiktok');
+  assert.equal(detectSocialPlatform('https://www.instagram.com/reel/xyz/'), 'instagram');
+  assert.equal(detectSocialPlatform('https://x.com/user/status/1'), 'x');
+
+  const fakeYtHtml = `<script>var ytInitialData = {"contents":{"videoRenderer":{"videoId":"vid999","title":{"runs":[{"text":"Deep Sea Glow"}]},"ownerText":{"runs":[{"text":"Ocean Lab"}]},"lengthText":{"simpleText":"4:15"}}}};</script>`;
+  const parsed = parseYouTubeSearchHtml(fakeYtHtml);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].videoId, 'vid999');
+  assert.equal(parsed[0].title, 'Deep Sea Glow');
+
+  const ytPage = buildYouTubeSearchPage('deep sea', parsed);
+  assert.equal(matchPageElement(ytPage, 'video 1').item.href, 'https://www.youtube.com/watch?v=vid999');
+
+  assert.deepEqual(parseVoiceCommand('search youtube for ocean documentaries'), {
+    intent: 'search_social',
+    platform: 'youtube',
+    query: 'ocean documentaries',
+  });
+  assert.deepEqual(parseVoiceCommand('search tiktok for accessibility tips'), {
+    intent: 'search_social',
+    platform: 'tiktok',
+    query: 'accessibility tips',
+  });
+  assert.deepEqual(parseVoiceCommand('search instagram for wildlife'), {
+    intent: 'search_social',
+    platform: 'instagram',
+    query: 'wildlife',
+  });
+  assert.deepEqual(parseVoiceCommand('search x for screen readers'), {
+    intent: 'search_social',
+    platform: 'x',
+    query: 'screen readers',
+  });
+  assert.deepEqual(parseVoiceCommand('open tiktok'), { intent: 'navigate', target: 'https://www.tiktok.com' });
+  assert.deepEqual(parseVoiceCommand('open instagram'), { intent: 'navigate', target: 'https://www.instagram.com' });
+  assert.deepEqual(parseVoiceCommand('open x'), { intent: 'navigate', target: 'https://x.com' });
+  assert.deepEqual(parseVoiceCommand('video speed 1.5'), { intent: 'media_speed', rate: 1.5 });
+  assert.deepEqual(parseVoiceCommand('skip forward 30 seconds'), { intent: 'media_seek', mode: 'relative', seconds: 30 });
+  assert.deepEqual(parseVoiceCommand('rewind 15 seconds'), { intent: 'media_seek', mode: 'relative', seconds: -15 });
+  assert.deepEqual(parseVoiceCommand('jump to 2 minutes 30 seconds'), { intent: 'media_seek', mode: 'absolute', seconds: 150 });
+  assert.deepEqual(parseVoiceCommand('set timer for 10 minutes'), { intent: 'sleep_timer_set', seconds: 600 });
+  assert.deepEqual(parseVoiceCommand('cancel timer'), { intent: 'sleep_timer_cancel' });
 });
 
 runAsyncTests();

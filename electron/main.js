@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
-import { fetchAndExtractPage, searchWeb, submitOnlineExam } from '../shared/web-service.js';
+import { fetchAndExtractPage, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
@@ -185,6 +185,15 @@ app.whenReady().then(() => {
       return { ok: true, results };
     } catch (err) {
       return { ok: false, error: err.message || 'Search failed.' };
+    }
+  });
+
+  ipcMain.handle('navi:search-social', async (_event, { platform, query }) => {
+    try {
+      const results = await searchSocialPlatform(platform, query, net.fetch.bind(net));
+      return { ok: true, results };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Social search failed.' };
     }
   });
 

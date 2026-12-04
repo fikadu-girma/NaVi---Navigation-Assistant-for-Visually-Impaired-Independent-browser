@@ -1,6 +1,14 @@
 import './styles/main.css';
 import { normalizeUrlInput } from '../shared/extractor.js';
-import { buildHomePage, buildPracticeExamPage, buildSearchResultsPage, buildWelcomePage } from '../shared/default-pages.js';
+import {
+  buildGuidePage,
+  buildHomePage,
+  buildPracticeExamPage,
+  buildSearchResultsPage,
+  buildWelcomePage,
+  buildYouTubeSearchPage,
+  NAVIGATION_GUIDE_SECTIONS,
+} from '../shared/default-pages.js';
 import { buildElementDirectorySpeech, matchPageElement, parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
 import {
   formatExamReviewSpeech,
@@ -204,6 +212,9 @@ function ensureElectronWebview(container) {
         tab.page = extracted;
         tab.title = extracted.title || tab.title;
         tab.summaryBullets = summarizePage(extracted);
+        if (extracted.mediaState) {
+          state.mediaState = extracted.mediaState;
+        }
         if (extracted.exam && !hadExam) {
           tab.examSession = {
             active: true,
@@ -220,6 +231,19 @@ function ensureElectronWebview(container) {
           speakCurrentExamQuestion(`Online exam detected: ${extracted.title}. ${extracted.exam.questions.length} questions.`);
         }
       }
+    }
+
+    if (event.channel === 'navi:media-status' && event.args?.[0]) {
+      const { announcement, mediaState } = event.args[0];
+      if (mediaState) {
+        state.mediaState = mediaState;
+      }
+      if (announcement) {
+        state.statusText = announcement;
+        tts.speakOneShot(announcement);
+      }
+      renderReader(state);
+      renderToolbar(state);
     }
   });
 
@@ -307,6 +331,8 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
         ? buildWelcomePage()
         : parsed.url === 'navi://exam-practice'
         ? buildPracticeExamPage()
+        : parsed.url === 'navi://guide'
+        ? buildGuidePage()
         : buildHomePage();
     tab.url = page.url;
     tab.title = page.title;
@@ -406,10 +432,17 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
 
   syncTtsToActiveTab();
   state.statusText = `Loaded ${tab.title} • ${res.page.headings?.length || 0} headings • ${res.page.buttons?.length || 0} buttons • ${res.page.links?.length || 0} links`;
+
+  if (platformBridge.isDesktopElectron && (res.page.socialPlatform || res.page.media)) {
+    state.viewMode = 'split';
+  }
   renderAll();
 
   if (res.page.exam) {
     speakCurrentExamQuestion(`Exam detected: ${res.page.title}. ${res.page.exam.questions.length} questions.`);
+  } else if (res.page.socialPlatform && platformBridge.isDesktopElectron) {
+    // Allow live Chromium <webview> to render SPA content/video and sync automatically
+    tts.speakOneShot(`Opened ${tab.title} on ${res.page.socialPlatform}. Live video and feed controls are ready.`);
   } else if (autoSpeak ?? state.settings.autoReadOnLoad) {
     const briefing = res.page.siteOverview?.spokenBriefing || `Opened ${tab.title}.`;
     tts.speakThenPlay(briefing, 0);
@@ -813,6 +846,117 @@ function restartExam() {
   speakCurrentExamQuestion('Restarted exam.');
 }
 
+let sleepTimerHandle = null;
+
+function formatTimerClock(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins} minutes${rem ? ` ${rem} seconds` : ''}`;
+}
+
+function startSleepTimer(seconds) {
+  const secs = Math.max(5, Math.floor(Number(seconds) || 600));
+  if (sleepTimerHandle) clearInterval(sleepTimerHandle);
+  state.sleepTimer = { active: true, remainingSeconds: secs };
+
+  sleepTimerHandle = setInterval(() => {
+    if (!state.sleepTimer.active) {
+      clearInterval(sleepTimerHandle);
+      sleepTimerHandle = null;
+      return;
+    }
+    state.sleepTimer.remainingSeconds -= 1;
+    if (state.sleepTimer.remainingSeconds <= 0) {
+      clearInterval(sleepTimerHandle);
+      sleepTimerHandle = null;
+      state.sleepTimer = { active: false, remainingSeconds: 0 };
+      if (webviewEl && platformBridge.isDesktopElectron) {
+        try {
+          webviewEl.send('navi:media-control', { action: 'pause' });
+        } catch {
+          // ignore
+        }
+      }
+      tts.stop();
+      state.statusText = 'Sleep timer finished. Playback paused.';
+      renderAll();
+      tts.speakOneShot('Sleep timer finished. Playback has been paused.');
+    } else if (state.sleepTimer.remainingSeconds % 15 === 0 || state.sleepTimer.remainingSeconds <= 10) {
+      renderToolbar(state);
+      renderReader(state);
+    }
+  }, 1000);
+
+  const msg = `Sleep timer set for ${formatTimerClock(secs)}.`;
+  state.statusText = msg;
+  renderToolbar(state);
+  renderReader(state);
+  tts.speakOneShot(msg);
+}
+
+function cancelSleepTimer() {
+  if (sleepTimerHandle) {
+    clearInterval(sleepTimerHandle);
+    sleepTimerHandle = null;
+  }
+  state.sleepTimer = { active: false, remainingSeconds: 0 };
+  state.statusText = 'Sleep timer cancelled.';
+  renderToolbar(state);
+  renderReader(state);
+  tts.speakOneShot('Sleep timer cancelled.');
+}
+
+function sendMediaControl(cmd) {
+  if (webviewEl && platformBridge.isDesktopElectron) {
+    if (state.viewMode === 'reader') {
+      state.viewMode = 'split';
+      renderLiveWebviewSection();
+    }
+    try {
+      webviewEl.send('navi:media-control', cmd);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  const msg = 'Open the video in Split or Live web view on Navi Desktop to control playback directly.';
+  state.statusText = msg;
+  renderToolbar(state);
+  tts.speakOneShot(msg);
+}
+
+async function searchSocialPlatformInBrowser(platform, query) {
+  const tab = getActiveTab(state);
+  tts.stop(false);
+  tab.loading = true;
+  tab.error = null;
+  tab.url = `navi://${platform}-search?q=${encodeURIComponent(query)}`;
+  tab.title = `${platform.toUpperCase()}: ${query}`;
+  state.statusText = `Searching ${platform} for "${query}"...`;
+  renderAll();
+
+  const res = await platformBridge.searchSocial(platform, query);
+  tab.loading = false;
+  const items = res.results || [];
+  const page =
+    platform === 'youtube'
+      ? buildYouTubeSearchPage(query, items)
+      : buildSearchResultsPage(`${platform}: ${query}`, items);
+  tab.page = page;
+  tab.activeParagraphIndex = 0;
+  tab.summaryBullets = summarizePage(page);
+  if (tab.history[tab.historyIndex] !== tab.url) {
+    tab.history = tab.history.slice(0, tab.historyIndex + 1);
+    tab.history.push(tab.url);
+    tab.historyIndex = tab.history.length - 1;
+  }
+  syncTtsToActiveTab();
+  state.statusText = `Found ${items.length} ${platform} results for ${query}`;
+  renderAll();
+  tts.speakThenPlay(page.siteOverview?.spokenBriefing || '', 0);
+}
+
 async function handleVoiceTranscript(transcript) {
   const tab = getActiveTab(state);
 
@@ -889,6 +1033,56 @@ async function handleVoiceTranscript(transcript) {
       return;
     case 'study_quiz':
       startStudyQuizFromActivePage();
+      return;
+    case 'search_social':
+      await searchSocialPlatformInBrowser(cmd.platform, cmd.query);
+      return;
+    case 'media_action':
+      sendMediaControl({ action: cmd.action });
+      return;
+    case 'media_speed':
+      if (typeof cmd.rate === 'number') {
+        sendMediaControl({ action: 'set_speed', rate: cmd.rate });
+      } else {
+        sendMediaControl({ action: 'delta_speed', delta: cmd.delta || 0.25 });
+      }
+      return;
+    case 'media_seek':
+      sendMediaControl({
+        action: cmd.mode === 'absolute' ? 'seek_absolute' : 'seek_relative',
+        seconds: cmd.seconds,
+      });
+      return;
+    case 'media_status':
+      if (state.mediaState?.hasMedia) {
+        const msg = `Video at ${Math.floor(state.mediaState.currentTime)} seconds of ${Math.floor(
+          state.mediaState.duration
+        )} seconds, playback speed ${state.mediaState.playbackRate}x.`;
+        state.statusText = msg;
+        renderToolbar(state);
+        tts.speakOneShot(msg);
+      } else {
+        sendMediaControl({ action: 'status' });
+      }
+      return;
+    case 'media_sync_feed':
+      if (webviewEl) {
+        webviewEl.send('navi:extract-live-dom');
+        tts.speakOneShot('Synced social feed and posts.');
+      }
+      return;
+    case 'sleep_timer_set':
+      startSleepTimer(cmd.seconds);
+      return;
+    case 'sleep_timer_cancel':
+      cancelSleepTimer();
+      return;
+    case 'sleep_timer_status':
+      tts.speakOneShot(
+        state.sleepTimer.active
+          ? `Sleep timer has ${formatTimerClock(state.sleepTimer.remainingSeconds)} remaining.`
+          : 'No sleep timer is currently active.'
+      );
       return;
     case 'navigate':
       await navigateTo(cmd.target, { autoSpeak: true });
@@ -971,10 +1165,10 @@ async function handleVoiceTranscript(transcript) {
       tts.stop();
       break;
     case 'speech_faster':
-      stepSpeechSpeed(1);
+      stepSpeechSpeed(1, true);
       break;
     case 'speech_slower':
-      stepSpeechSpeed(-1);
+      stepSpeechSpeed(-1, true);
       break;
     case 'next_paragraph':
       jumpParagraph(1);
@@ -1040,6 +1234,11 @@ async function handleVoiceTranscript(transcript) {
     case 'open_settings':
       state.activeModal = 'settings';
       renderModal(state, tts.getVoices());
+      break;
+    case 'open_guide':
+      state.activeModal = 'guide';
+      renderModal(state, tts.getVoices());
+      speakNavigationGuide();
       break;
     case 'voice_gender':
       state.settings.voiceGender = cmd.gender;
@@ -1118,29 +1317,76 @@ function closeTab(tabId) {
   renderAll();
 }
 
-function stepSpeechSpeed(delta) {
-  const idx = SPEECH_SPEEDS.indexOf(state.settings.speechRate);
-  const nextIdx = idx === -1 ? 2 : (idx + delta + SPEECH_SPEEDS.length) % SPEECH_SPEEDS.length;
-  state.settings.speechRate = SPEECH_SPEEDS[nextIdx];
-  tts.setRate(state.settings.speechRate);
-  state.statusText = `Speech speed set to ${state.settings.speechRate}x`;
-  persistState();
+function speakNavigationGuide() {
+  const speech = NAVIGATION_GUIDE_SECTIONS.map(
+    (sec) => `${sec.title}. ${sec.items.map((it) => `${it.key}: ${it.desc}`).join(' ')}`
+  ).join(' ');
+  state.statusText = 'Reading Voice and Keyboard Navigation Guide aloud.';
   renderToolbar(state);
+  tts.speakOneShot(speech);
 }
 
-function jumpParagraph(delta) {
+function stepExamOption(delta) {
+  const tab = getActiveTab(state);
+  const exam = tab.page?.exam;
+  if (!exam) return false;
+  const q = exam.questions[tab.examSession.currentIndex || 0];
+  if (!q?.options?.length) return false;
+
+  const currentKey = tab.examSession.pendingAnswer?.answer || q.selectedAnswer || '';
+  const curIdx = q.options.findIndex((o) => o.key === currentKey);
+  const nextIdx =
+    curIdx === -1
+      ? delta > 0
+        ? 0
+        : q.options.length - 1
+      : (curIdx + delta + q.options.length) % q.options.length;
+  const opt = q.options[nextIdx];
+  proposeExamAnswer(opt.key, `Option ${opt.key}: ${opt.label}`);
+  return true;
+}
+
+function stepSpeechSpeed(delta, clamp = false) {
+  let idx = SPEECH_SPEEDS.indexOf(state.settings.speechRate);
+  if (idx === -1) idx = SPEECH_SPEEDS.indexOf(1.1);
+  const nextIdx = clamp
+    ? Math.max(0, Math.min(SPEECH_SPEEDS.length - 1, idx + delta))
+    : (idx + delta + SPEECH_SPEEDS.length) % SPEECH_SPEEDS.length;
+  state.settings.speechRate = SPEECH_SPEEDS[nextIdx];
+  tts.setRate(state.settings.speechRate);
+  const boundaryNote =
+    clamp && nextIdx === 0
+      ? ' (minimum)'
+      : clamp && nextIdx === SPEECH_SPEEDS.length - 1
+      ? ' (maximum)'
+      : '';
+  state.statusText = `Speech speed set to ${state.settings.speechRate}x${boundaryNote}`;
+  persistState();
+  renderToolbar(state);
+  if (clamp) {
+    tts.speakOneShot(`Speed ${state.settings.speechRate}x${boundaryNote}`);
+  }
+}
+
+function jumpParagraph(delta, speakOnMove = false) {
   const tab = getActiveTab(state);
   const total = tab.page?.speakableBlocks?.length || 0;
   if (total === 0) return;
   const next = Math.max(0, Math.min(total - 1, (tab.activeParagraphIndex || 0) + delta));
   tab.activeParagraphIndex = next;
+  const block = tab.page.speakableBlocks[next];
   if (state.speechStatus === 'speaking') {
     tts.play(next);
-  } else {
-    tts.loadBlocks(tab.page.speakableBlocks, next);
-    state.statusText = `Selected paragraph ${next + 1} of ${total}`;
-    renderToolbar(state);
-    renderReader(state);
+    return;
+  }
+  tts.loadBlocks(tab.page.speakableBlocks, next);
+  state.statusText = `Paragraph ${next + 1} of ${total}`;
+  renderToolbar(state);
+  renderReader(state);
+  const el = block ? document.getElementById(block.id) : null;
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (speakOnMove && block?.text) {
+    tts.speakOneShot(`Paragraph ${next + 1} of ${total}. ${block.text}`);
   }
 }
 
@@ -1321,6 +1567,9 @@ function wireEventDelegation() {
       case 'speak-summary':
         tts.speakOneShot((tab.summaryBullets || []).join(' '));
         break;
+      case 'speak-guide':
+        speakNavigationGuide();
+        break;
       case 'speak-directory':
         speakDirectory(actionEl.dataset.kind || 'overview');
         break;
@@ -1372,6 +1621,21 @@ function wireEventDelegation() {
       case 'exam-restart':
         restartExam();
         break;
+      case 'media-ctrl':
+        sendMediaControl({ action: actionEl.dataset.cmd || 'toggle' });
+        break;
+      case 'media-seek':
+        sendMediaControl({ action: 'seek_relative', seconds: Number(actionEl.dataset.seconds || 15) });
+        break;
+      case 'media-speed':
+        sendMediaControl({ action: 'set_speed', rate: Number(actionEl.dataset.rate || 1.0) });
+        break;
+      case 'sleep-timer-set':
+        startSleepTimer(Number(actionEl.dataset.seconds || 300));
+        break;
+      case 'sleep-timer-cancel':
+        cancelSleepTimer();
+        break;
       case 'ai-quick':
         handleAiAction(actionEl.dataset.mode);
         break;
@@ -1422,6 +1686,8 @@ function wireEventDelegation() {
         state.settings.voiceAccent = document.getElementById('set-voice-accent')?.value || 'auto';
         state.settings.voiceGender = document.getElementById('set-voice-gender')?.value || 'any';
         state.settings.voiceURI = document.getElementById('set-voice')?.value || '';
+        state.settings.speechRate = Number(document.getElementById('set-speech-rate')?.value || state.settings.speechRate || 1.1);
+        tts.setRate(state.settings.speechRate);
         state.settings.dyslexiaSpacing = Boolean(document.getElementById('set-dyslexia')?.checked);
         state.settings.highContrastLive = Boolean(document.getElementById('set-contrast-live')?.checked);
         state.settings.autoReadOnLoad = Boolean(document.getElementById('set-autoread')?.checked);
@@ -1534,9 +1800,74 @@ function wireEventDelegation() {
 
     if (isTyping || state.activeModal) return;
 
+    const activeTab = getActiveTab(state);
+    const inActiveExam = Boolean(activeTab.page?.exam && activeTab.examSession?.active && !activeTab.page.exam.submitted);
+
+    if (e.shiftKey && e.key === 'ArrowUp') {
+      e.preventDefault();
+      stepSpeechSpeed(1, true);
+      return;
+    }
+    if (e.shiftKey && e.key === 'ArrowDown') {
+      e.preventDefault();
+      stepSpeechSpeed(-1, true);
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (inActiveExam && stepExamOption(1)) return;
+      jumpParagraph(1, true);
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (inActiveExam && stepExamOption(-1)) return;
+      jumpParagraph(-1, true);
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (inActiveExam) {
+        moveExamQuestion(1);
+      } else {
+        jumpHeading(1);
+      }
+      return;
+    }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (inActiveExam) {
+        moveExamQuestion(-1);
+      } else {
+        jumpHeading(-1);
+      }
+      return;
+    }
+    if (e.key === 'Enter' && inActiveExam && !['button', 'a', 'summary'].includes(tag)) {
+      if (activeTab.examSession.pendingSubmit) {
+        e.preventDefault();
+        confirmExamSubmit();
+        return;
+      }
+      if (activeTab.examSession.pendingAnswer) {
+        e.preventDefault();
+        confirmExamAnswer();
+        return;
+      }
+    }
+
+    if (e.key === 'F1' || e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      state.activeModal = 'guide';
+      renderModal(state, tts.getVoices());
+      speakNavigationGuide();
+      return;
+    }
+
     if (e.code === 'Space' && !['button', 'a', 'summary'].includes(tag)) {
       e.preventDefault();
-      tts.toggle(getActiveTab(state).activeParagraphIndex);
+      tts.toggle(activeTab.activeParagraphIndex);
     } else if (e.key.toLowerCase() === 'm') {
       e.preventDefault();
       voice.start();

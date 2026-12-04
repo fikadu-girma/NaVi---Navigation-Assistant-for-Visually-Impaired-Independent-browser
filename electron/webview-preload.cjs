@@ -224,10 +224,29 @@ function extractLiveDom() {
     }
   });
 
+  const host = window.location.hostname.replace(/^www\.|^m\.|^mobile\./i, '').toLowerCase();
+  const socialPlatform =
+    host === 'youtube.com' || host === 'youtu.be'
+      ? 'youtube'
+      : host === 'tiktok.com'
+      ? 'tiktok'
+      : host === 'instagram.com'
+      ? 'instagram'
+      : host === 'x.com' || host === 'twitter.com'
+      ? 'x'
+      : host.includes('reddit.com')
+      ? 'reddit'
+      : '';
+
+  if (socialPlatform) {
+    extractSocialContent(socialPlatform, { blocks, headings, links, images, seenText, seenLinks });
+  }
+
   const metaDesc = cleanText(document.querySelector('meta[name="description"]')?.content || '');
   const firstPara = blocks.find((b) => b.type === 'paragraph')?.text || metaDesc || '';
   const leadSentence = firstPara.split(/(?<=[.!?])\s+/)[0] || '';
   const exam = extractLiveExam(url, title);
+  const mediaState = getMediaState();
 
   return {
     url,
@@ -235,6 +254,8 @@ function extractLiveDom() {
     siteName,
     byline: metaDesc,
     isSecure: url.startsWith('https://'),
+    socialPlatform,
+    mediaState,
     headings,
     landmarks,
     images,
@@ -251,6 +272,109 @@ function extractLiveDom() {
     },
     speakableBlocks: blocks.filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list'),
   };
+}
+
+function getMediaElement() {
+  const vids = [...document.querySelectorAll('video')];
+  const playing = vids.find((v) => !v.paused && v.readyState > 0);
+  if (playing) return playing;
+  const ready = vids.find((v) => v.readyState > 0 || v.src || v.currentSrc);
+  if (ready) return ready;
+  return vids[0] || document.querySelector('audio') || null;
+}
+
+function getMediaState() {
+  const m = getMediaElement();
+  if (!m) {
+    return { hasMedia: false, paused: true, muted: false, volume: 1, playbackRate: 1, currentTime: 0, duration: 0 };
+  }
+  return {
+    hasMedia: true,
+    paused: Boolean(m.paused),
+    muted: Boolean(m.muted),
+    volume: Number((m.volume ?? 1).toFixed(2)),
+    playbackRate: Number((m.playbackRate ?? 1).toFixed(2)),
+    currentTime: Math.floor(m.currentTime || 0),
+    duration: Number.isFinite(m.duration) ? Math.floor(m.duration) : 0,
+  };
+}
+
+function extractSocialContent(platform, { blocks, headings, links, images, seenText, seenLinks }) {
+  const addPostBlock = (label, text) => {
+    const cleaned = cleanText(text);
+    if (!cleaned || seenText.has(cleaned)) return;
+    seenText.add(cleaned);
+    blocks.push({
+      id: `block-${blocks.length + 1}`,
+      type: 'paragraph',
+      text: label ? `${label}: ${cleaned}` : cleaned,
+      sectionTitle: `${platform.toUpperCase()} Feed`,
+      links: [],
+    });
+  };
+
+  if (platform === 'youtube') {
+    const ytTitle = cleanText(document.querySelector('h1.ytd-watch-metadata, #title h1')?.textContent || '');
+    const channel = cleanText(document.querySelector('#owner #channel-name, ytd-channel-name #text')?.textContent || '');
+    const desc = cleanText(document.querySelector('#description-inline-expander, #attributed-snippet-text')?.textContent || '');
+    if (ytTitle) addPostBlock('Now playing', `${ytTitle}${channel ? ' by ' + channel : ''}`);
+    if (desc) addPostBlock('Video description', desc.slice(0, 500));
+
+    document.querySelectorAll('ytd-video-renderer a#video-title, ytd-compact-video-renderer a#video-title, a#video-title-link').forEach((a) => {
+      if (links.length >= 90) return;
+      const href = a.href;
+      const t = cleanText(a.textContent || a.getAttribute('title') || '');
+      if (href && t && !seenLinks.has(href)) {
+        seenLinks.add(href);
+        links.unshift({ index: 1, text: t, href, region: 'YouTube Video' });
+      }
+    });
+    links.forEach((l, i) => (l.index = i + 1));
+    return;
+  }
+
+  if (platform === 'x') {
+    document.querySelectorAll('article[data-testid="tweet"]').forEach((tweet, idx) => {
+      if (idx >= 20) return;
+      const author = cleanText(tweet.querySelector('[data-testid="User-Name"]')?.textContent || '');
+      const body = cleanText(tweet.querySelector('[data-testid="tweetText"]')?.textContent || '');
+      const imgAlts = [...tweet.querySelectorAll('img[alt]')]
+        .map((img) => cleanText(img.alt))
+        .filter((alt) => alt && alt !== 'Image' && alt.length > 4);
+      const summary = `${body}${imgAlts.length ? ' [Image description: ' + imgAlts.join('; ') + ']' : ''}`;
+      if (summary.trim()) addPostBlock(`Post ${idx + 1} by ${author || 'User'}`, summary);
+    });
+    return;
+  }
+
+  if (platform === 'instagram') {
+    document.querySelectorAll('article').forEach((art, idx) => {
+      if (idx >= 15) return;
+      const text = cleanText(art.textContent || '');
+      const alts = [...art.querySelectorAll('img[alt]')]
+        .map((img) => cleanText(img.alt))
+        .filter((a) => a.length > 6);
+      if (alts.length > 0) {
+        addPostBlock(`Instagram Post ${idx + 1} image description`, alts.join('; '));
+      } else if (text.length > 20) {
+        addPostBlock(`Instagram Post ${idx + 1}`, text.slice(0, 320));
+      }
+    });
+    return;
+  }
+
+  if (platform === 'tiktok') {
+    const author = cleanText(document.querySelector('[data-e2e="browse-username"], [data-e2e="video-author-uniqueid"], h3[data-e2e="video-author-uniqueid"]')?.textContent || '');
+    const desc = cleanText(document.querySelector('[data-e2e="browse-video-desc"], [data-e2e="video-desc"]')?.textContent || '');
+    const music = cleanText(document.querySelector('[data-e2e="browse-music"], [data-e2e="video-music"]')?.textContent || '');
+    if (author || desc) {
+      addPostBlock('TikTok video', `${author ? 'Creator ' + author + '. ' : ''}${desc}${music ? ' Audio: ' + music : ''}`);
+    }
+    document.querySelectorAll('[data-e2e="comment-level-1"]').forEach((c, idx) => {
+      if (idx >= 10) return;
+      addPostBlock(`Comment ${idx + 1}`, c.textContent);
+    });
+  }
 }
 
 function extractLiveExam(pageUrl, title) {
@@ -456,4 +580,152 @@ ipcRenderer.on('navi:submit-exam-form', () => {
   }
   const form = document.querySelector('form');
   if (form) form.submit();
+});
+
+ipcRenderer.on('navi:media-control', (_event, cmd = {}) => {
+  const m = getMediaElement();
+  let announcement = '';
+
+  switch (cmd.action) {
+    case 'play':
+      if (m) m.play().catch(() => {});
+      announcement = m ? 'Video playing.' : 'No video player detected on this page.';
+      break;
+    case 'pause':
+      if (m) m.pause();
+      announcement = m ? 'Video paused.' : 'No video player detected on this page.';
+      break;
+    case 'toggle':
+      if (m) {
+        if (m.paused) {
+          m.play().catch(() => {});
+          announcement = 'Video playing.';
+        } else {
+          m.pause();
+          announcement = 'Video paused.';
+        }
+      } else {
+        announcement = 'No video player detected on this page.';
+      }
+      break;
+    case 'mute':
+      if (m) m.muted = true;
+      announcement = 'Video muted.';
+      break;
+    case 'unmute':
+      if (m) m.muted = false;
+      announcement = 'Video unmuted.';
+      break;
+    case 'volume_up':
+      if (m) m.volume = Math.min(1, Number((m.volume + 0.15).toFixed(2)));
+      announcement = m ? `Volume ${Math.round(m.volume * 100)} percent.` : 'No media found.';
+      break;
+    case 'volume_down':
+      if (m) m.volume = Math.max(0, Number((m.volume - 0.15).toFixed(2)));
+      announcement = m ? `Volume ${Math.round(m.volume * 100)} percent.` : 'No media found.';
+      break;
+    case 'set_speed': {
+      const nextRate = Math.max(0.25, Math.min(2.0, Number(cmd.rate || 1.0)));
+      if (m) m.playbackRate = nextRate;
+      announcement = m ? `Video playback speed set to ${nextRate}x.` : 'No video player detected.';
+      break;
+    }
+    case 'delta_speed': {
+      if (m) {
+        const nextRate = Math.max(0.25, Math.min(2.0, Number((m.playbackRate + Number(cmd.delta || 0.25)).toFixed(2))));
+        m.playbackRate = nextRate;
+        announcement = `Video playback speed set to ${nextRate}x.`;
+      } else {
+        announcement = 'No video player detected.';
+      }
+      break;
+    }
+    case 'seek_relative': {
+      if (m) {
+        const target = Math.max(0, (m.currentTime || 0) + Number(cmd.seconds || 0));
+        m.currentTime = Number.isFinite(m.duration) ? Math.min(m.duration, target) : target;
+        announcement = `Jumped to ${Math.floor(m.currentTime)} seconds.`;
+      } else {
+        announcement = 'No video player detected.';
+      }
+      break;
+    }
+    case 'seek_absolute': {
+      if (m) {
+        const target = Math.max(0, Number(cmd.seconds || 0));
+        m.currentTime = Number.isFinite(m.duration) ? Math.min(m.duration, target) : target;
+        announcement = `Seeked to ${Math.floor(m.currentTime)} seconds.`;
+      } else {
+        announcement = 'No video player detected.';
+      }
+      break;
+    }
+    case 'captions': {
+      const ytSub = document.querySelector('.ytp-subtitles-button');
+      if (ytSub) {
+        ytSub.click();
+        announcement = 'Toggled captions.';
+      } else if (m?.textTracks?.length) {
+        const track = m.textTracks[0];
+        track.mode = track.mode === 'showing' ? 'hidden' : 'showing';
+        announcement = `Captions ${track.mode}.`;
+      } else {
+        announcement = 'No captions button found on this player.';
+      }
+      break;
+    }
+    case 'like': {
+      const likeBtn = document.querySelector(
+        'like-button-view-model button, [data-testid="like"], [data-e2e="like-icon"], button[aria-label*="like" i]'
+      );
+      if (likeBtn) {
+        likeBtn.click();
+        announcement = 'Liked current video or post.';
+      } else {
+        announcement = 'Like button not found on current view.';
+      }
+      break;
+    }
+    case 'next': {
+      const ytNext = document.querySelector('.ytp-next-button');
+      const tiktokNext = document.querySelector('[data-e2e="arrow-right"], button[aria-label*="Next" i]');
+      if (ytNext) {
+        ytNext.click();
+        announcement = 'Moving to next video.';
+      } else if (tiktokNext) {
+        tiktokNext.click();
+        announcement = 'Moving to next item.';
+      } else {
+        window.scrollBy({ top: Math.round(window.innerHeight * 0.8), behavior: 'smooth' });
+        announcement = 'Scrolled to next post.';
+      }
+      setTimeout(() => {
+        try {
+          ipcRenderer.sendToHost('navi:dom-extracted', extractLiveDom());
+        } catch {
+          // ignore
+        }
+      }, 900);
+      break;
+    }
+    case 'prev': {
+      const prevBtn = document.querySelector('.ytp-prev-button, [data-e2e="arrow-left"], button[aria-label*="Previous" i]');
+      if (prevBtn) {
+        prevBtn.click();
+        announcement = 'Moving to previous item.';
+      } else {
+        window.scrollBy({ top: -Math.round(window.innerHeight * 0.8), behavior: 'smooth' });
+        announcement = 'Scrolled to previous post.';
+      }
+      break;
+    }
+    case 'status':
+    default:
+      break;
+  }
+
+  ipcRenderer.sendToHost('navi:media-status', {
+    announcement,
+    mediaState: getMediaState(),
+  });
 });

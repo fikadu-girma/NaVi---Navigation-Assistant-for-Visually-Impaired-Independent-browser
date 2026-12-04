@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchAndExtractPage, searchWeb, submitOnlineExam } from '../shared/web-service.js';
+import { fetchAndExtractPage, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -96,6 +96,18 @@ export function startCompanionServer(port = PORT) {
         sendJson(res, 200, { ok: true, results });
       } catch (err) {
         sendJson(res, 502, { ok: false, error: err.message || 'Search failed.' });
+      }
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/search-social') {
+      const platform = reqUrl.searchParams.get('platform') || 'youtube';
+      const query = reqUrl.searchParams.get('q') || '';
+      try {
+        const results = await searchSocialPlatform(platform, query);
+        sendJson(res, 200, { ok: true, results });
+      } catch (err) {
+        sendJson(res, 502, { ok: false, error: err.message || 'Social search failed.' });
       }
       return;
     }

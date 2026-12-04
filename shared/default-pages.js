@@ -46,6 +46,34 @@ export const QUICK_SITES = [
     category: 'Exam',
   },
   {
+    title: 'YouTube (Voice Search & Speed/Timers)',
+    url: 'https://www.youtube.com',
+    displayUrl: 'youtube.com',
+    description: 'Search videos by voice, control playback speed, seek timestamps, and set sleep timers.',
+    category: 'Media',
+  },
+  {
+    title: 'TikTok (Voice Video & Feed)',
+    url: 'https://www.tiktok.com',
+    displayUrl: 'tiktok.com',
+    description: 'Browse short videos with voice playback speed, next-video control, and caption reading.',
+    category: 'Social',
+  },
+  {
+    title: 'Instagram (Feed & Image Descriptions)',
+    url: 'https://www.instagram.com',
+    displayUrl: 'instagram.com',
+    description: 'Explore posts and reels with spoken captions, alt descriptions, and voice navigation.',
+    category: 'Social',
+  },
+  {
+    title: 'X / Twitter (Voice Post Reader)',
+    url: 'https://x.com',
+    displayUrl: 'x.com',
+    description: 'Read timelines, threads, and embedded media descriptions hands-free.',
+    category: 'Social',
+  },
+  {
     title: 'Project Gutenberg',
     url: 'https://www.gutenberg.org',
     displayUrl: 'gutenberg.org',
@@ -267,6 +295,118 @@ export function buildWelcomePage() {
   };
 }
 
+export const NAVIGATION_GUIDE_SECTIONS = [
+  {
+    title: 'Arrow Keys & Keyboard Reading Navigation',
+    items: [
+      { key: 'Arrow Down / Arrow Up', desc: 'Move to the next or previous paragraph and read it aloud (in Exam Mode, step through answer choices).' },
+      { key: 'Arrow Right / Arrow Left', desc: 'Jump to the next or previous heading, book page, or slide (in Exam Mode, move to the next or previous question).' },
+      { key: 'Enter', desc: 'Read the focused item aloud, or confirm a pending exam answer.' },
+      { key: 'Space', desc: 'Play, pause, or resume reading the current page aloud.' },
+      { key: 'H / Shift + H', desc: 'Jump forward or backward by section heading.' },
+      { key: 'Shift + Arrow Up / Arrow Down', desc: 'Increase or decrease speech speed smoothly from 0.5x up to 2.0x.' },
+    ],
+  },
+  {
+    title: 'Browser, Tabs & Accessibility Shortcuts',
+    items: [
+      { key: 'Ctrl + L', desc: 'Focus the address and web search bar from anywhere.' },
+      { key: 'Ctrl + O', desc: 'Open a local PDF book, PowerPoint presentation (.pptx/.ppt), or offline exam file.' },
+      { key: 'M', desc: 'Start or stop listening for a voice command.' },
+      { key: 'G or F1', desc: 'Open this Voice & Keyboard Navigation Guide anytime.' },
+      { key: 'A', desc: 'Show or hide the Navi AI Assistant panel.' },
+      { key: 'D', desc: 'Toggle between Warm High-Contrast Light and Dark themes.' },
+      { key: '+ / -', desc: 'Zoom text size between 100% and 200%.' },
+      { key: 'Ctrl + T / Ctrl + W', desc: 'Open a new browser tab or close the current tab.' },
+      { key: 'Alt + Arrow Left / Right', desc: 'Go back or forward in browsing history.' },
+    ],
+  },
+  {
+    title: 'Voice Commands for Websites & Files',
+    items: [
+      { key: '"Go to <website>" or "Search <topic>"', desc: 'Open any web address or search the internet.' },
+      { key: '"Read overview" / "Read everything"', desc: 'Hear what the opened website is about, or hear all sections, buttons, links, and media.' },
+      { key: '"Read buttons" / "Read links" / "Read images and icons"', desc: 'Hear organized lists of every button, link, image, and icon on the page.' },
+      { key: '"Open <link name>" / "Click <button name>"', desc: 'Open any subpage or press any button on the opened website by voice.' },
+      { key: '"Search this site for <topic>"', desc: 'Search directly inside the currently opened website.' },
+      { key: '"Open file" / "Quiz me"', desc: 'Open a PDF book or PowerPoint file, or turn your study material into a practice voice quiz.' },
+    ],
+  },
+  {
+    title: 'Voice Commands for Speech Speed, Accent & Exams',
+    items: [
+      { key: '"Faster" / "Slower"', desc: 'Adjust speech speed between 0.5x and 2.0x.' },
+      { key: '"Male voice" / "Female voice" / "British accent"', desc: 'Switch speaker gender or accent (American, British, Australian, Indian, Canadian, Irish).' },
+      { key: '"Start exam" / "Practice exam"', desc: 'Begin Voice-Guided Exam Mode for online or offline exams.' },
+      { key: '"Answer B" -> "Confirm answer"', desc: 'Speak an answer, hear Navi repeat it, and confirm by voice to record it.' },
+      { key: '"Next question" / "Review answers" / "Submit exam" -> "Confirm submit"', desc: 'Navigate questions, review all recorded answers, and submit safely.' },
+    ],
+  },
+  {
+    title: 'YouTube, Video Speed, Timers & Social Media',
+    items: [
+      { key: '"Search YouTube for <topic>" / "Play video <topic>"', desc: 'Search real YouTube videos by voice and say "open video 1" to play.' },
+      { key: '"Play video" / "Pause video" / "Next video" / "Like video"', desc: 'Control YouTube, TikTok, Instagram, and X playback hands-free.' },
+      { key: '"Video speed 1.5" / "Faster video" / "Slower video"', desc: 'Customize video playback speed from 0.25x to 2.0x by voice.' },
+      { key: '"Skip forward 30 seconds" / "Rewind 15 seconds" / "Jump to 2 minutes"', desc: 'Seek forward, backward, or to an exact video timestamp.' },
+      { key: '"Set timer for 10 minutes" / "Cancel timer"', desc: 'Start or cancel a sleep timer that pauses video and speech automatically.' },
+      { key: '"Open TikTok" / "Open Instagram" / "Open X" / "Next post"', desc: 'Open social platforms and read posts, captions, and image descriptions aloud.' },
+    ],
+  },
+];
+
+export function buildGuidePage() {
+  const blocks = [];
+  const headings = [];
+
+  NAVIGATION_GUIDE_SECTIONS.forEach((sec, sIdx) => {
+    const headingId = `heading-${sIdx + 1}`;
+    headings.push({ id: headingId, level: 2, text: sec.title, blockIndex: blocks.length });
+    blocks.push({
+      id: `block-h-${sIdx + 1}`,
+      headingId,
+      type: 'heading',
+      level: 2,
+      text: sec.title,
+      sectionTitle: sec.title,
+    });
+    sec.items.forEach((item, iIdx) => {
+      blocks.push({
+        id: `block-g-${sIdx + 1}-${iIdx + 1}`,
+        type: 'paragraph',
+        text: `${item.key}: ${item.desc}`,
+        sectionTitle: sec.title,
+        links: [],
+      });
+    });
+  });
+
+  return {
+    url: 'navi://guide',
+    title: 'Navi Voice & Keyboard Navigation Guide',
+    siteName: 'Navi Accessibility Manual',
+    byline: 'Complete arrow-key, keyboard shortcut, and voice command reference for blind and low-vision users.',
+    isSecure: true,
+    isGuidePage: true,
+    headings,
+    landmarks: [{ role: 'main', label: 'Navigation guide' }],
+    images: [],
+    icons: [],
+    buttons: [],
+    forms: [],
+    links: [{ index: 1, text: 'Return to Navi Start Page', href: 'navi://home', region: 'Navigation' }],
+    blocks,
+    siteOverview: {
+      summaryLine: 'Complete guide for keyboard arrow navigation, speech speed 0.5x to 2.0x, voice browsing, PDF/PowerPoint study, and online or offline exams.',
+      inventoryLine: `${headings.length} guide sections ready for Arrow-key and Spacebar reading.`,
+      spokenBriefing: `Opened Navi Voice and Keyboard Navigation Guide. Use Arrow Down and Arrow Up to move paragraph by paragraph, Arrow Right and Arrow Left to move by section, or press Space to read all instructions aloud.`,
+    },
+    get speakableBlocks() {
+      return this.blocks.filter((b) => b.type === 'paragraph');
+    },
+  };
+}
+
 export function buildHomePage() {
   return {
     url: 'navi://home',
@@ -321,9 +461,9 @@ export function buildHomePage() {
       {
         id: 'block-4',
         type: 'paragraph',
-        text: 'Press Space to read the current page aloud or pause speech. Press H to jump directly to the next section heading, A to toggle the AI Assistant drawer, and Ctrl+L to jump to the address and search bar from anywhere.',
+        text: 'Keyboard & Arrow Keys: Use Arrow Down and Arrow Up to move paragraph by paragraph and hear each block aloud. Use Arrow Right and Arrow Left to jump between headings, book pages, slides, or exam questions. Press Shift plus Arrow Up or Arrow Down to adjust speech speed from 0.5x to 2.0x. Press Space to play or pause, M to speak a voice command, G or F1 to open the full Voice & Keyboard Guide, Ctrl+O to open PDF books or PowerPoint files, and Ctrl+L for the address bar.',
         sectionTitle: 'Voice & keyboard navigation guide',
-        links: [],
+        links: [{ text: 'Open Full Voice & Keyboard Guide', href: 'navi://guide' }],
       },
     ],
     get speakableBlocks() {
@@ -387,6 +527,69 @@ export function buildSearchResultsPage(query, results = []) {
       spokenBriefing: `Search results for ${query}. Found ${results.length} pages. Say open followed by a result title or number to open it.`,
     },
     blocks,
+    get speakableBlocks() {
+      return this.blocks.filter((b) => b.type === 'paragraph');
+    },
+  };
+}
+
+
+export function buildYouTubeSearchPage(query, videos = []) {
+  const blocks = [
+    {
+      id: 'block-1',
+      headingId: 'heading-1',
+      type: 'heading',
+      level: 2,
+      text: `YouTube videos for "${query}"`,
+      sectionTitle: 'YouTube search results',
+    },
+  ];
+
+  if (videos.length === 0) {
+    blocks.push({
+      id: 'block-2',
+      type: 'paragraph',
+      text: `No YouTube videos were returned for "${query}". Try another search phrase or open youtube.com directly.`,
+      sectionTitle: 'YouTube search results',
+      links: [],
+    });
+  } else {
+    videos.forEach((v, idx) => {
+      blocks.push({
+        id: `block-yt-${idx + 1}`,
+        type: 'paragraph',
+        text: `Video ${idx + 1}: ${v.title} — by ${v.channel} (${v.duration}${v.views ? ', ' + v.views : ''}). ${v.snippet || ''}`,
+        sectionTitle: 'YouTube search results',
+        links: [{ text: `Play Video ${idx + 1}: ${v.title}`, href: v.url }],
+        youtubeVideo: v,
+      });
+    });
+  }
+
+  return {
+    url: `navi://youtube-search?q=${encodeURIComponent(query)}`,
+    title: `YouTube: ${query}`,
+    siteName: 'Navi YouTube Search',
+    byline: `${videos.length} accessible YouTube video results for "${query}" • Say "open video 1" to play`,
+    isSecure: true,
+    isYouTubeSearch: true,
+    socialPlatform: 'youtube',
+    searchQuery: query,
+    youtubeVideos: videos,
+    headings: [{ id: 'heading-1', level: 2, text: `YouTube videos for "${query}"`, blockIndex: 0 }],
+    landmarks: [{ role: 'main', label: 'YouTube search results' }],
+    images: [],
+    icons: [],
+    buttons: [],
+    forms: [],
+    links: videos.map((v, idx) => ({ index: idx + 1, text: v.title, href: v.url, region: 'YouTube Results' })),
+    blocks,
+    siteOverview: {
+      summaryLine: `YouTube search results for "${query}". Found ${videos.length} videos.`,
+      inventoryLine: `Say "open video 1" or select any video to open and control speed or timers by voice.`,
+      spokenBriefing: `YouTube search results for ${query}. Found ${videos.length} videos. Say open video followed by the number to play.`,
+    },
     get speakableBlocks() {
       return this.blocks.filter((b) => b.type === 'paragraph');
     },

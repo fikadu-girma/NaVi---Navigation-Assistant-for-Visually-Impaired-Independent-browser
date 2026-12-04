@@ -130,6 +130,18 @@ export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl
     const page = extractPageFromDocument(document, finalUrl, Readability);
     const exam = extractExamFromDocument(document, finalUrl);
     if (exam) page.exam = exam;
+
+    const ytId = extractYouTubeVideoId(finalUrl);
+    const socialPlatform = detectSocialPlatform(finalUrl);
+    if (socialPlatform) page.socialPlatform = socialPlatform;
+    if (ytId) {
+      page.media = {
+        platform: 'youtube',
+        videoId: ytId,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?enablejsapi=1&autoplay=1`,
+        watchUrl: `https://www.youtube.com/watch?v=${ytId}`,
+      };
+    }
     return page;
   } catch (err) {
     if (isWikipedia) {
@@ -220,6 +232,198 @@ export async function searchWeb(query, fetchImpl = fetch) {
   }
 
   return [];
+}
+
+export function extractYouTubeVideoId(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\.|^m\./i, '').toLowerCase();
+    if (host === 'youtu.be') {
+      return u.pathname.split('/').filter(Boolean)[0] || '';
+    }
+    if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      if (u.searchParams.get('v')) return u.searchParams.get('v');
+      const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([^/?]+)/);
+      if (m) return m[1];
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+export function detectSocialPlatform(rawUrl) {
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\.|^m\.|^mobile\./i, '').toLowerCase();
+    if (host === 'youtube.com' || host === 'youtu.be') return 'youtube';
+    if (host === 'tiktok.com') return 'tiktok';
+    if (host === 'instagram.com') return 'instagram';
+    if (host === 'x.com' || host === 'twitter.com') return 'x';
+    if (host === 'reddit.com' || host === 'old.reddit.com') return 'reddit';
+    if (host === 'facebook.com' || host === 'fb.com') return 'facebook';
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function collectYouTubeVideosFromNode(node, out, seen) {
+  if (!node || typeof node !== 'object' || out.length >= 12) return;
+  if (node.videoRenderer && node.videoRenderer.videoId) {
+    const vr = node.videoRenderer;
+    const videoId = vr.videoId;
+    if (!seen.has(videoId)) {
+      seen.add(videoId);
+      const title =
+        vr.title?.runs?.map((r) => r.text).join('') ||
+        vr.title?.simpleText ||
+        'YouTube Video';
+      const channel =
+        vr.ownerText?.runs?.map((r) => r.text).join('') ||
+        vr.longBylineText?.runs?.map((r) => r.text).join('') ||
+        'YouTube Creator';
+      const duration = vr.lengthText?.simpleText || 'Video';
+      const views = vr.shortViewCountText?.simpleText || vr.viewCountText?.simpleText || '';
+      const snippet =
+        vr.detailedMetadataSnippets?.[0]?.snippetText?.runs?.map((r) => r.text).join('') ||
+        `${channel} • ${duration}${views ? ' • ' + views : ''}`;
+      out.push({
+        videoId,
+        title,
+        url: `https://www.youtube.com/watch?v=${videoId}`,
+        channel,
+        duration,
+        views,
+        snippet,
+        thumbnail: vr.thumbnail?.thumbnails?.[0]?.url || '',
+        source: 'YouTube',
+      });
+    }
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      if (out.length >= 12) break;
+      collectYouTubeVideosFromNode(item, out, seen);
+    }
+    return;
+  }
+  for (const val of Object.values(node)) {
+    if (out.length >= 12) break;
+    if (val && typeof val === 'object') {
+      collectYouTubeVideosFromNode(val, out, seen);
+    }
+  }
+}
+
+export function parseYouTubeSearchHtml(html) {
+  const marker = 'var ytInitialData = ';
+  let idx = html.indexOf(marker);
+  if (idx === -1) {
+    idx = html.indexOf('window["ytInitialData"] = ');
+  }
+  if (idx === -1) return [];
+
+  const jsonStart = html.indexOf('{', idx);
+  if (jsonStart === -1) return [];
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let jsonEnd = -1;
+
+  for (let i = jsonStart; i < html.length; i++) {
+    const ch = html[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          jsonEnd = i + 1;
+          break;
+        }
+      }
+    }
+  }
+
+  if (jsonEnd === -1) return [];
+  try {
+    const data = JSON.parse(html.slice(jsonStart, jsonEnd));
+    const videos = [];
+    collectYouTubeVideosFromNode(data, videos, new Set());
+    return videos;
+  } catch {
+    return [];
+  }
+}
+
+export async function searchYouTube(query, fetchImpl = fetch) {
+  const cleanQuery = (query || '').trim();
+  if (!cleanQuery) return [];
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
+    const res = await fetchImpl(ytUrl, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': STANDARD_USER_AGENT,
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const html = await res.text();
+      const videos = parseYouTubeSearchHtml(html);
+      if (videos.length > 0) return videos;
+    }
+  } catch {
+    // Fall through to DuckDuckGo scoped search
+  }
+
+  const fallback = await searchWeb(`site:youtube.com/watch ${cleanQuery}`, fetchImpl);
+  return fallback.map((r) => ({
+    videoId: extractYouTubeVideoId(r.url),
+    title: r.title,
+    url: r.url,
+    channel: 'YouTube',
+    duration: 'Video',
+    views: '',
+    snippet: r.snippet,
+    source: 'YouTube',
+  }));
+}
+
+export async function searchSocialPlatform(platform, query, fetchImpl = fetch) {
+  if (platform === 'youtube') {
+    return searchYouTube(query, fetchImpl);
+  }
+  const siteMap = {
+    tiktok: 'site:tiktok.com',
+    instagram: 'site:instagram.com',
+    x: '(site:x.com OR site:twitter.com)',
+    reddit: 'site:reddit.com',
+    facebook: 'site:facebook.com',
+  };
+  const prefix = siteMap[platform] || '';
+  const results = await searchWeb(`${prefix} ${query}`.trim(), fetchImpl);
+  return results.map((r) => ({
+    ...r,
+    source: platform ? platform.toUpperCase() : r.source,
+  }));
 }
 
 /**

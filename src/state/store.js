@@ -71,6 +71,8 @@ export function createInitialStore() {
     speechStatus: 'idle', // 'idle' | 'speaking' | 'paused'
     isListening: false,
     statusText: 'Ready • Paragraph 2 of 3 selected • Press Space to read aloud',
+    mediaState: { hasMedia: false, paused: true, muted: false, volume: 1, playbackRate: 1, currentTime: 0, duration: 0 },
+    sleepTimer: { active: false, remainingSeconds: 0 },
     settings: { ...DEFAULT_SETTINGS },
     bookmarks: [
       { title: 'Deep-sea bioluminescence', url: 'navi://welcome', addedAt: new Date().toISOString() },

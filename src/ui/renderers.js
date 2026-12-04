@@ -1,10 +1,11 @@
-import { QUICK_SITES } from '../../shared/default-pages.js';
+import { NAVIGATION_GUIDE_SECTIONS, QUICK_SITES } from '../../shared/default-pages.js';
 import {
   describeResolvedVoice,
   filterVoicesByPreferences,
   getAvailableAccents,
   inferVoiceGender,
   resolveBestVoice,
+  SPEECH_SPEEDS,
 } from '../engines/tts.js';
 import { getActiveTab } from '../state/store.js';
 
@@ -354,6 +355,18 @@ export function renderToolbar(state) {
       <button
         type="button"
         data-action="open-modal"
+        data-modal="guide"
+        aria-label="Open voice and keyboard navigation guide (G or F1)"
+        title="Voice & Keyboard Guide (G / F1)"
+        class="inline-flex items-center justify-center gap-1 min-h-10 sm:min-h-11 px-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm"
+      >
+        <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">help</span>
+        <span class="hidden xl:inline">Guide</span>
+      </button>
+
+      <button
+        type="button"
+        data-action="open-modal"
         data-modal="settings"
         aria-label="Accessibility and voice settings"
         class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
@@ -394,6 +407,18 @@ export function renderToolbar(state) {
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">speed</span>
         <span>${state.settings.speechRate}x speed</span>
+      </button>
+
+      <button
+        type="button"
+        data-action="open-modal"
+        data-modal="guide"
+        aria-label="Open voice and keyboard navigation guide (G or F1)"
+        title="Voice & Keyboard Guide (G / F1)"
+        class="inline-flex items-center justify-center gap-1 min-h-10 sm:min-h-11 px-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm"
+      >
+        <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">help</span>
+        <span class="hidden xl:inline">Guide</span>
       </button>
 
       <button
@@ -444,6 +469,13 @@ export function renderToolbar(state) {
       <span id="spoken-status-text" class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
         ${escapeHtml(state.statusText)}
       </span>
+      ${
+        state.sleepTimer?.active
+          ? `<span class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-full bg-light-primary text-light-on-primary shrink-0">Timer ${Math.floor(
+              state.sleepTimer.remainingSeconds / 60
+            )}:${String(state.sleepTimer.remainingSeconds % 60).padStart(2, '0')}</span>`
+          : ''
+      }
     </div>
   `;
 }
@@ -848,6 +880,7 @@ export function renderReader(state) {
     : '';
 
   const examPanelHtml = renderExamSection(tab);
+  const mediaSocialHtml = renderMediaAndSocialSection(state, tab);
 
   reader.innerHTML = `
     <header class="flex flex-col gap-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant">
@@ -867,6 +900,7 @@ export function renderReader(state) {
       }
     </header>
 
+    ${mediaSocialHtml}
     ${examPanelHtml}
     ${siteOverviewCardHtml}
     ${siteSearchHtml}
@@ -875,6 +909,101 @@ export function renderReader(state) {
       ${blocksHtml}
     </div>
     ${pageInteractiveFooter}
+  `;
+}
+
+function formatClock(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function renderMediaAndSocialSection(state, tab) {
+  const page = tab.page || {};
+  const isSocial = Boolean(page.socialPlatform || page.media || state.mediaState?.hasMedia || state.sleepTimer?.active);
+  if (!isSocial) return '';
+
+  const ms = state.mediaState || {};
+  const platformLabel = (page.socialPlatform || 'Media').toUpperCase();
+  const isElectron = typeof window !== 'undefined' && Boolean(window.naviNative?.isDesktop);
+  const embedHtml =
+    page.media?.embedUrl && !isElectron
+      ? `<div class="aspect-video w-full rounded-md overflow-hidden border border-light-outline-variant dark:border-dark-outline-variant bg-black">
+          <iframe src="${escapeHtml(page.media.embedUrl)}" title="${escapeHtml(page.title)}" class="w-full h-full border-0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+        </div>`
+      : '';
+
+  const timerStatus = state.sleepTimer?.active
+    ? `Sleep timer: ${formatClock(state.sleepTimer.remainingSeconds)} left`
+    : 'Sleep timer off';
+
+  return `
+    <section aria-label="Accessible video, speed, and sleep timer controls" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border-2 border-light-secondary dark:border-dark-secondary p-gutter-md flex flex-col gap-gutter-sm">
+      <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-xs text-light-secondary dark:text-dark-secondary">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">smart_display</span>
+          <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(platformLabel)} Voice &amp; Media Controls</h2>
+        </div>
+        <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          ${ms.hasMedia ? `${formatClock(ms.currentTime)} / ${formatClock(ms.duration)} • ${ms.playbackRate}x` : timerStatus}
+        </span>
+      </div>
+
+      ${embedHtml}
+
+      <div class="flex flex-wrap gap-gutter-xs" role="group" aria-label="Video playback and seek controls">
+        <button type="button" data-action="media-ctrl" data-cmd="toggle" class="min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
+          ${ms.paused ? 'Play video' : 'Pause video'}
+        </button>
+        <button type="button" data-action="media-seek" data-seconds="-15" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
+          Rewind 15s
+        </button>
+        <button type="button" data-action="media-seek" data-seconds="15" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
+          Forward 15s
+        </button>
+        <button type="button" data-action="media-ctrl" data-cmd="captions" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
+          Captions
+        </button>
+        <button type="button" data-action="media-ctrl" data-cmd="like" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
+          Like
+        </button>
+        <button type="button" data-action="media-ctrl" data-cmd="next" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
+          Next video / post
+        </button>
+        <button type="button" data-action="extract-from-live" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
+          Sync feed
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Video speed and sleep timer">
+        <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mr-1">Video speed:</span>
+        ${[0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+          .map(
+            (r) => `
+          <button type="button" data-action="media-speed" data-rate="${r}" class="min-h-9 px-gutter-sm rounded-full font-label text-label-sm ${
+            Number(ms.playbackRate) === r
+              ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+              : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant'
+          }">${r}x</button>`
+          )
+          .join('')}
+        <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant ml-2 mr-1">Sleep timer:</span>
+        ${[5, 15, 30]
+          .map(
+            (mins) => `
+          <button type="button" data-action="sleep-timer-set" data-seconds="${mins * 60}" class="min-h-9 px-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm">${mins}m</button>`
+          )
+          .join('')}
+        ${
+          state.sleepTimer?.active
+            ? `<button type="button" data-action="sleep-timer-cancel" class="min-h-9 px-gutter-sm rounded-full bg-light-error text-light-on-error font-label text-label-sm">Cancel (${formatClock(
+                state.sleepTimer.remainingSeconds
+              )})</button>`
+            : ''
+        }
+      </div>
+    </section>
   `;
 }
 
@@ -1216,16 +1345,16 @@ export function renderModal(state, voices = []) {
       </form>
       <div class="flex flex-wrap gap-gutter-xs">
         ${[
-          'open file',
+          'search youtube for deep sea',
+          'open video 1',
+          'video speed 1.5',
+          'skip forward 30 seconds',
+          'set timer for 10 minutes',
+          'open tiktok',
+          'open instagram',
+          'open x',
           'practice exam',
-          'answer B',
-          'confirm answer',
-          'submit exam',
-          'quiz me',
-          'read overview',
-          'read buttons',
-          'read links',
-          'read images and icons',
+          'open guide',
         ]
           .map(
             (cmd) => `
@@ -1300,6 +1429,18 @@ export function renderModal(state, voices = []) {
                 <option value="any" ${s.voiceGender === 'any' ? 'selected' : ''}>Any (Auto)</option>
                 <option value="female" ${s.voiceGender === 'female' ? 'selected' : ''}>Female voice</option>
                 <option value="male" ${s.voiceGender === 'male' ? 'selected' : ''}>Male voice</option>
+              </select>
+            </label>
+
+            <label class="flex flex-col gap-1 sm:col-span-2">
+              <span class="font-label text-label-sm">Speech speed (0.5x to 2.0x)</span>
+              <select id="set-speech-rate" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+                ${SPEECH_SPEEDS.map(
+                  (rate) =>
+                    `<option value="${rate}" ${Number(s.speechRate) === rate ? 'selected' : ''}>${rate}x${
+                      rate === 0.5 ? ' (Slowest)' : rate === 1.0 ? ' (Normal)' : rate === 2.0 ? ' (Fastest)' : ''
+                    }</option>`
+                ).join('')}
               </select>
             </label>
           </div>
@@ -1440,6 +1581,43 @@ export function renderModal(state, voices = []) {
         <button type="button" data-action="new-tab" class="flex-1 min-h-11 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">
           + Open new tab
         </button>
+      </div>
+    `;
+  } else if (state.activeModal === 'guide') {
+    title = 'Voice & Keyboard Navigation Guide';
+    bodyHtml = `
+      <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+        <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          Use Arrow keys, single-letter shortcuts, or natural voice commands to browse, study PDFs/PowerPoint, and take exams.
+        </p>
+        <div class="flex gap-gutter-xs">
+          <button type="button" data-action="speak-guide" class="inline-flex items-center gap-1 min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
+            <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+            <span>Hear guide</span>
+          </button>
+          <button type="button" data-action="navigate-link" data-url="navi://guide" class="inline-flex items-center gap-1 min-h-10 px-gutter-md rounded-full border border-light-outline dark:border-dark-outline font-label text-label-sm">
+            Open full page
+          </button>
+        </div>
+      </div>
+      <div class="flex flex-col gap-gutter-md max-h-[60vh] overflow-y-auto pr-1">
+        ${NAVIGATION_GUIDE_SECTIONS.map(
+          (sec) => `
+          <section class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+            <h3 class="font-title text-title-md text-light-primary dark:text-dark-primary">${escapeHtml(sec.title)}</h3>
+            <ul class="flex flex-col gap-gutter-xs">
+              ${sec.items
+                .map(
+                  (item) => `
+                <li class="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-gutter-sm font-body text-body-sm">
+                  <kbd class="shrink-0 px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">${escapeHtml(item.key)}</kbd>
+                  <span class="text-light-on-surface dark:text-dark-on-surface">${escapeHtml(item.desc)}</span>
+                </li>`
+                )
+                .join('')}
+            </ul>
+          </section>`
+        ).join('')}
       </div>
     `;
   }

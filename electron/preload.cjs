@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('naviNative', {
   },
   fetchPage: (url) => ipcRenderer.invoke('navi:fetch-page', url),
   searchWeb: (query) => ipcRenderer.invoke('navi:search-web', query),
+  searchSocial: (platform, query) => ipcRenderer.invoke('navi:search-social', { platform, query }),
   askExternalAI: (payload) => ipcRenderer.invoke('navi:ask-external-ai', payload),
   loadState: () => ipcRenderer.invoke('navi:storage-load'),
   saveState: (state) => ipcRenderer.invoke('navi:storage-save', state),

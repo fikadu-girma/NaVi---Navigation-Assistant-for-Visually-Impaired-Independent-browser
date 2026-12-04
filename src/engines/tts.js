@@ -4,7 +4,9 @@
  * speed adjustments, and one-shot announcements.
  */
 
-export const SPEECH_SPEEDS = [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+export const SPEECH_SPEEDS = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+export const MIN_SPEECH_SPEED = 0.5;
+export const MAX_SPEECH_SPEED = 2.0;
 
 export const ACCENT_LABELS = {
   auto: 'All accents (System default)',
@@ -213,7 +215,8 @@ export class NaviTTSEngine {
   }
 
   setRate(newRate) {
-    this.rate = Number(newRate) || 1.1;
+    const num = Number(newRate) || 1.1;
+    this.rate = Math.max(MIN_SPEECH_SPEED, Math.min(MAX_SPEECH_SPEED, num));
     if (this.status === 'speaking' && this.blocks.length > 0) {
       this._speakFrom(this.currentIndex);
     }

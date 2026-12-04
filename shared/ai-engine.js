@@ -314,7 +314,7 @@ export function matchPageElement(page, rawTarget) {
   if (!page || !rawTarget) return null;
   const q = rawTarget.trim().toLowerCase();
 
-  const linkNum = q.match(/^(?:link|page|result)\s*#?(\d+)$/);
+  const linkNum = q.match(/^(?:link|page|result|video|post)\s*#?(\d+)$/);
   if (linkNum) {
     const item = page.links?.[Number(linkNum[1]) - 1];
     if (item) return { kind: 'link', item, score: 100 };
@@ -415,6 +415,9 @@ export function parseVoiceCommand(transcript) {
   if (/^(zoom out|smaller text)$/.test(text)) return { intent: 'zoom_out' };
   if (/^(bookmark|bookmark page|save page)$/.test(text)) return { intent: 'bookmark_add' };
   if (/^(open settings|settings|accessibility settings|voice settings)$/.test(text)) return { intent: 'open_settings' };
+  if (/^(?:open (?:the )?)?(?:guide|help|keyboard guide|voice guide|keyboard shortcuts|navigation guide|voice commands)$/.test(text)) {
+    return { intent: 'open_guide' };
+  }
 
   if (/^(?:open (?:a )?(?:file|pdf|book|powerpoint|ppt|document|slides|offline exam)|browse files?)$/.test(text)) {
     return { intent: 'open_local_file' };
@@ -427,6 +430,101 @@ export function parseVoiceCommand(transcript) {
   }
   if (/^(?:quiz me|study quiz|generate quiz|practice quiz|test me)$/.test(text)) {
     return { intent: 'study_quiz' };
+  }
+
+  // YouTube & Social Media direct platform open
+  if (/^(?:open |go to )?(?:youtube|you tube)$/.test(text)) {
+    return { intent: 'navigate', target: 'https://www.youtube.com' };
+  }
+  if (/^(?:open |go to )?(?:tiktok|tik tok)$/.test(text)) {
+    return { intent: 'navigate', target: 'https://www.tiktok.com' };
+  }
+  if (/^(?:open |go to )?instagram$/.test(text)) {
+    return { intent: 'navigate', target: 'https://www.instagram.com' };
+  }
+  if (/^(?:open |go to )?(?:x|twitter)$/.test(text)) {
+    return { intent: 'navigate', target: 'https://x.com' };
+  }
+  if (/^(?:open |go to )?reddit$/.test(text)) {
+    return { intent: 'navigate', target: 'https://www.reddit.com' };
+  }
+
+  // YouTube & Social Media voice search
+  const ytSearch = text.match(/^(?:search youtube(?: for)?|youtube search(?: for)?|youtube|play video|find video(?: about| of| for)?)\s+(.+)$/);
+  if (ytSearch && !/^(?:speed|time|timer|pause|play|stop|mute|next)$/.test(ytSearch[1].trim())) {
+    return { intent: 'search_social', platform: 'youtube', query: ytSearch[1].trim() };
+  }
+  const socialSearch = text.match(/^(?:search|find)\s+(tiktok|tik tok|instagram|x|twitter|reddit|facebook)(?:\s+for)?\s+(.+)$/);
+  if (socialSearch) {
+    const rawPlat = socialSearch[1].replace(/\s+/g, '');
+    const platform = rawPlat === 'twitter' ? 'x' : rawPlat;
+    return { intent: 'search_social', platform, query: socialSearch[2].trim() };
+  }
+
+  // Video & Social Playback, Speed, Seek Timers, Sleep Timers
+  if (/^(?:play video|resume video|start video)$/.test(text)) return { intent: 'media_action', action: 'play' };
+  if (/^(?:pause video|stop video)$/.test(text)) return { intent: 'media_action', action: 'pause' };
+  if (/^(?:mute video|mute audio)$/.test(text)) return { intent: 'media_action', action: 'mute' };
+  if (/^(?:unmute video|unmute audio)$/.test(text)) return { intent: 'media_action', action: 'unmute' };
+  if (/^(?:volume up|louder|increase volume)$/.test(text)) return { intent: 'media_action', action: 'volume_up' };
+  if (/^(?:volume down|quieter|decrease volume)$/.test(text)) return { intent: 'media_action', action: 'volume_down' };
+  if (/^(?:turn on captions|captions|subtitles|toggle captions)$/.test(text)) return { intent: 'media_action', action: 'captions' };
+  if (/^(?:next video|next post|next reel|next tiktok)$/.test(text)) return { intent: 'media_action', action: 'next' };
+  if (/^(?:previous post|prev post|previous video)$/.test(text)) return { intent: 'media_action', action: 'prev' };
+  if (/^(?:like video|like post|like this)$/.test(text)) return { intent: 'media_action', action: 'like' };
+  if (/^(?:sync feed|refresh feed|read posts|read feed)$/.test(text)) return { intent: 'media_sync_feed' };
+
+  if (/^(?:faster video|speed up video|video faster)$/.test(text)) return { intent: 'media_speed', delta: 0.25 };
+  if (/^(?:slower video|slow down video|video slower)$/.test(text)) return { intent: 'media_speed', delta: -0.25 };
+  if (/^(?:normal video speed|reset video speed)$/.test(text)) return { intent: 'media_speed', rate: 1.0 };
+  const vidSpeedMatch = text.match(/^(?:set )?(?:video|playback) speed(?: to)?\s+(\d+(?:\.\d+)?)x?$/);
+  if (vidSpeedMatch) {
+    return { intent: 'media_speed', rate: Number(vidSpeedMatch[1]) };
+  }
+
+  if (/^(?:restart video|start over|jump to start)$/.test(text)) {
+    return { intent: 'media_seek', mode: 'absolute', seconds: 0 };
+  }
+  if (/^(?:video time|check video time|how much time left|timestamp)$/.test(text)) {
+    return { intent: 'media_status' };
+  }
+
+  const seekRelMatch = text.match(
+    /^(?:skip forward|fast forward|forward|jump ahead|seek forward|rewind|go back|skip back|back)\s+(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m)$/
+  );
+  if (seekRelMatch) {
+    const amount = Number(seekRelMatch[1]);
+    const unit = seekRelMatch[2].startsWith('m') ? 60 : 1;
+    const isBackward = /^(?:rewind|go back|skip back|back)/.test(text);
+    return { intent: 'media_seek', mode: 'relative', seconds: (isBackward ? -1 : 1) * amount * unit };
+  }
+
+  const seekAbsMinSec = text.match(/^(?:jump to|seek to|go to time)\s+(\d+)\s*(?:minutes?|mins?|m)(?:\s+(?:and\s+)?(\d+)\s*(?:seconds?|secs?|s))?$/);
+  if (seekAbsMinSec) {
+    const mins = Number(seekAbsMinSec[1]);
+    const secs = Number(seekAbsMinSec[2] || 0);
+    return { intent: 'media_seek', mode: 'absolute', seconds: mins * 60 + secs };
+  }
+  const seekColon = text.match(/^(?:jump to|seek to|go to time)\s+(\d+):(\d{1,2})$/);
+  if (seekColon) {
+    return { intent: 'media_seek', mode: 'absolute', seconds: Number(seekColon[1]) * 60 + Number(seekColon[2]) };
+  }
+
+  // Sleep / stop-playback timer
+  const sleepTimerMatch = text.match(
+    /^(?:set (?:a )?(?:sleep )?timer(?: for)?|sleep timer(?: for)?|stop (?:video|playback|reading) in)\s+(\d+)\s*(minutes?|mins?|m|seconds?|secs?|s|hours?|hrs?|h)$/
+  );
+  if (sleepTimerMatch) {
+    const n = Number(sleepTimerMatch[1]);
+    const u = sleepTimerMatch[2];
+    const mult = u.startsWith('h') ? 3600 : u.startsWith('m') ? 60 : 1;
+    return { intent: 'sleep_timer_set', seconds: n * mult };
+  }
+  if (/^(?:cancel timer|stop timer|clear timer|cancel sleep timer)$/.test(text)) {
+    return { intent: 'sleep_timer_cancel' };
+  }
+  if (/^(?:check timer|timer status|how much timer left)$/.test(text)) {
+    return { intent: 'sleep_timer_status' };
   }
 
   if (/^(?:use |switch to )?male voice$/.test(text)) return { intent: 'voice_gender', gender: 'male' };

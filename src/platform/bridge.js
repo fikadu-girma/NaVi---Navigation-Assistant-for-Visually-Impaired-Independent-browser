@@ -132,6 +132,35 @@ export const platformBridge = {
     }
   },
 
+  async searchSocial(platform, query) {
+    if (this.isDesktopElectron) {
+      return window.naviNative.searchSocial(platform, query);
+    }
+
+    if (!this.isMobileCapacitor) {
+      try {
+        const res = await fetch(
+          `/api/search-social?platform=${encodeURIComponent(platform)}&q=${encodeURIComponent(query)}`
+        );
+        if (res.ok) return await res.json();
+      } catch {
+        // Fall through
+      }
+    }
+
+    const sitePrefix =
+      platform === 'youtube'
+        ? 'site:youtube.com/watch'
+        : platform === 'tiktok'
+        ? 'site:tiktok.com'
+        : platform === 'instagram'
+        ? 'site:instagram.com'
+        : platform === 'x'
+        ? 'site:x.com'
+        : '';
+    return this.searchWeb(`${sitePrefix} ${query}`.trim());
+  },
+
   async askAI({ page, question, mode = 'qa', settings = {}, activeParagraphText = '' }) {
     const provider = settings.aiProvider || 'local';
 
