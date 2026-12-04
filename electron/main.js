@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
+import { getExternalAiDefaults, handleExternalAI, loadEnvFile } from '../shared/external-ai.js';
 import { fetchAndExtractPage, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
+
+loadEnvFile();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
@@ -102,95 +105,34 @@ function createMainWindow() {
   }
 }
 
-async function handleExternalAI({ provider, apiKey, endpoint, model, pageTitle, pageContext, question }) {
-  const systemPrompt =
-    'You are Navi AI, an accessible web assistant for blind and visually impaired users. Answer concisely, calmly, and directly in plain text suitable for text-to-speech. Never ask for or reference private form data.';
-  const userPrompt = `Webpage title: ${pageTitle}\n\nRelevant page content:\n${(pageContext || '').slice(0, 6000)}\n\nUser request: ${question}`;
-
-  if (provider === 'ollama') {
-    const url = `${(endpoint || 'http://127.0.0.1:11434').replace(/\/$/, '')}/api/chat`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: model || 'llama3.2',
-        stream: false,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-    });
-    if (!res.ok) throw new Error(`Ollama returned ${res.status}`);
-    const data = await res.json();
-    return data.message?.content || 'No response from Ollama.';
-  }
-
-  if (provider === 'gemini') {
-    if (!apiKey) throw new Error('Gemini API key is required.');
-    const targetModel = model || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
-      }),
-    });
-    if (!res.ok) throw new Error(`Gemini returned ${res.status}`);
-    const data = await res.json();
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || 'No response from Gemini.';
-  }
-
-  if (provider === 'openai') {
-    if (!apiKey) throw new Error('OpenAI-compatible API key is required.');
-    const url = `${(endpoint || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: model || 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-    });
-    if (!res.ok) throw new Error(`API returned ${res.status}`);
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content || 'No response from provider.';
-  }
-
-  throw new Error('Unsupported AI provider.');
-}
-
 app.whenReady().then(() => {
   setupPrivacyPartition();
 
-  ipcMain.handle('navi:fetch-page', async (_event, url) => {
+  ipcMain.handle('navi:get-ai-defaults', () => {
+    return getExternalAiDefaults();
+  });
+
+  ipcMain.handle('navi:fetch-page', async (_event, url, lang = 'en') => {
     try {
-      const page = await fetchAndExtractPage(url, { fetchImpl: net.fetch.bind(net) });
+      const page = await fetchAndExtractPage(url, { fetchImpl: net.fetch.bind(net), lang });
       return { ok: true, page };
     } catch (err) {
       return { ok: false, error: err.message || 'Failed to load webpage.' };
     }
   });
 
-  ipcMain.handle('navi:search-web', async (_event, query) => {
+  ipcMain.handle('navi:search-web', async (_event, query, lang = 'en') => {
     try {
-      const results = await searchWeb(query, net.fetch.bind(net));
+      const results = await searchWeb(query, net.fetch.bind(net), lang);
       return { ok: true, results };
     } catch (err) {
       return { ok: false, error: err.message || 'Search failed.' };
     }
   });
 
-  ipcMain.handle('navi:search-social', async (_event, { platform, query }) => {
+  ipcMain.handle('navi:search-social', async (_event, { platform, query, lang = 'en' }) => {
     try {
-      const results = await searchSocialPlatform(platform, query, net.fetch.bind(net));
+      const results = await searchSocialPlatform(platform, query, net.fetch.bind(net), lang);
       return { ok: true, results };
     } catch (err) {
       return { ok: false, error: err.message || 'Social search failed.' };

@@ -1,7 +1,8 @@
 /**
  * Text-to-Speech engine for Navi Browser.
- * Manages paragraph-by-paragraph narration, accent & gender voice selection,
- * speed adjustments, and one-shot announcements.
+ * Supports English accents, Amharic (am-ET / አማርኛ) with automatic Ethiopic
+ * phonetic fallback when no native Amharic OS voice is installed, and
+ * Afaan Oromo (om-ET / Afaan Oromoo).
  */
 
 export const SPEECH_SPEEDS = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -18,6 +19,8 @@ export const ACCENT_LABELS = {
   'en-IE': 'Irish English (en-IE)',
   'en-ZA': 'South African English (en-ZA)',
   'en-NZ': 'New Zealand English (en-NZ)',
+  'am-ET': 'Amharic — Ethiopia (am-ET / አማርኛ)',
+  'om-ET': 'Afaan Oromo — Ethiopia (om-ET / Afaan Oromoo)',
 };
 
 const FEMALE_HINTS = [
@@ -26,6 +29,7 @@ const FEMALE_HINTS = [
   'molly', 'emily', 'maisie', 'michelle', 'ana', 'samantha', 'victoria',
   'karen', 'moira', 'tessa', 'fiona', 'serena', 'allison', 'ava', 'kate',
   'veena', 'lekha', 'ellen', 'amelie', 'aurelie', 'monica', 'paulina',
+  'mekdes', 'selam', 'tigist', 'rahel', 'abeba', 'chaltu', 'bontu', 'ayantu',
 ];
 
 const MALE_HINTS = [
@@ -34,7 +38,122 @@ const MALE_HINTS = [
   'connor', 'luke', 'christopher', 'eric', 'steffan', 'roger', 'alex',
   'daniel', 'fred', 'oliver', 'rishi', 'aaron', 'arthur', 'gordon', 'lee',
   'thomas', 'jorge', 'diego', 'carlos',
+  'ameha', 'abebe', 'dawit', 'yohannes', 'bonsa', 'tolasa', 'gemechu', 'tadesse',
 ];
+
+// Ge'ez / Amharic Fidel base consonants mapped by Unicode block start (step of 8)
+const ETHIOPIC_BASES = [
+  [0x1200, 'h'],
+  [0x1208, 'l'],
+  [0x1210, 'h'],
+  [0x1218, 'm'],
+  [0x1220, 's'],
+  [0x1228, 'r'],
+  [0x1230, 's'],
+  [0x1238, 'sh'],
+  [0x1240, 'k'],
+  [0x1248, 'k'],
+  [0x1250, 'k'],
+  [0x1258, 'k'],
+  [0x1260, 'b'],
+  [0x1268, 'v'],
+  [0x1270, 't'],
+  [0x1278, 'ch'],
+  [0x1280, 'h'],
+  [0x1288, 'h'],
+  [0x1290, 'n'],
+  [0x1298, 'ny'],
+  [0x12a0, ''],
+  [0x12a8, 'k'],
+  [0x12b0, 'k'],
+  [0x12b8, 'k'],
+  [0x12c0, 'k'],
+  [0x12c8, 'w'],
+  [0x12d0, ''],
+  [0x12d8, 'z'],
+  [0x12e0, 'zh'],
+  [0x12e8, 'y'],
+  [0x12f0, 'd'],
+  [0x12f8, 'j'],
+  [0x1300, 'j'],
+  [0x1308, 'g'],
+  [0x1310, 'g'],
+  [0x1318, 'ng'],
+  [0x1320, 't'],
+  [0x1328, 'ch'],
+  [0x1330, 'p'],
+  [0x1338, 'ts'],
+  [0x1340, 'ts'],
+  [0x1348, 'f'],
+  [0x1350, 'p'],
+];
+
+const ETHIOPIC_VOWELS = ['e', 'u', 'i', 'a', 'e', 'i', 'o', 'wa'];
+const ETHIOPIC_GLOTTAL_VOWELS = ['a', 'u', 'i', 'a', 'e', 'i', 'o', 'wa'];
+
+const ETHIOPIC_LABIALIZED = {
+  0x120e: 'lwa', 0x121e: 'mwa', 0x122e: 'rwa', 0x1236: 'swa', 0x123e: 'shwa',
+  0x1266: 'bwa', 0x1276: 'twa', 0x127e: 'chwa', 0x1296: 'nwa', 0x129e: 'nywa',
+  0x12de: 'zwa', 0x12e6: 'zhwa', 0x12f6: 'dwa', 0x1306: 'jwa', 0x1326: 'twa',
+  0x132e: 'chwa', 0x1336: 'pwa', 0x133e: 'tswa', 0x134e: 'fwa',
+  0x124b: 'kwa', 0x128b: 'hwa', 0x12b3: 'kwa', 0x1313: 'gwa',
+};
+
+const ETHIOPIC_PUNCT = {
+  0x1361: ' ',
+  0x1362: '. ',
+  0x1363: ', ',
+  0x1364: '; ',
+  0x1365: ': ',
+  0x1366: ': ',
+  0x1367: '? ',
+  0x1368: '. ',
+};
+
+/**
+ * Transliterates Ethiopic/Amharic text into readable phonetic Latin syllables
+ * so devices without a native am-ET TTS pack can still speak Amharic aloud.
+ */
+export function transliterateEthiopicToPhonetic(text = '') {
+  if (!/[\u1200-\u137F]/.test(text)) return text;
+
+  let out = '';
+  for (const ch of text) {
+    const code = ch.codePointAt(0);
+    if (ETHIOPIC_PUNCT[code]) {
+      out += ETHIOPIC_PUNCT[code];
+      continue;
+    }
+    if (ETHIOPIC_LABIALIZED[code]) {
+      out += ETHIOPIC_LABIALIZED[code];
+      continue;
+    }
+    if (code >= 0x1369 && code <= 0x1371) {
+      out += String(code - 0x1368);
+      continue;
+    }
+    if (code >= 0x1200 && code <= 0x1357) {
+      let matched = false;
+      for (const [base, cons] of ETHIOPIC_BASES) {
+        if (code >= base && code < base + 8) {
+          const order = code - base;
+          const vowels = cons === '' ? ETHIOPIC_GLOTTAL_VOWELS : ETHIOPIC_VOWELS;
+          if (order === 5) {
+            out += cons ? `${cons}i` : 'i';
+          } else {
+            out += `${cons}${vowels[order] || ''}`;
+          }
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) out += ch;
+      continue;
+    }
+    out += ch;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
 
 export function normalizeLangTag(lang = '') {
   const parts = String(lang).replace(/_/g, '-').split('-').filter(Boolean);
@@ -53,7 +172,6 @@ export function inferVoiceGender(voice) {
   const haystack = `${voice?.name || ''} ${voice?.voiceURI || ''}`.toLowerCase();
   if (!haystack.trim()) return 'neutral';
 
-  // Check explicit 'female' before 'male' since 'female' contains 'male'
   if (/\bfemale\b/.test(haystack)) return 'female';
   if (/\bmale\b/.test(haystack)) return 'male';
 
@@ -81,10 +199,13 @@ export function getAvailableAccents(voices = []) {
 
 export function filterVoicesByPreferences(voices = [], { accent = 'auto', gender = 'any' } = {}) {
   const targetAccent = accent && accent !== 'auto' ? normalizeLangTag(accent) : '';
+  const targetPrefix = targetAccent ? targetAccent.split('-')[0] : '';
+  const hasRegion = targetAccent.includes('-');
 
   return voices.filter((v) => {
     const vLang = normalizeLangTag(v.lang);
-    if (targetAccent && vLang !== targetAccent) {
+    const vPrefix = vLang.split('-')[0];
+    if (targetAccent && (hasRegion ? vLang !== targetAccent : vPrefix !== targetPrefix)) {
       return false;
     }
     if (gender && gender !== 'any') {
@@ -103,12 +224,15 @@ export function resolveBestVoice(voices = [], { voiceURI = '', accent = 'auto', 
     const explicit = voices.find((v) => v.voiceURI === voiceURI);
     if (explicit) {
       const vg = inferVoiceGender(explicit);
-      const exactAccentMatch = !targetAccent || normalizeLangTag(explicit.lang) === targetAccent;
+      const eLang = normalizeLangTag(explicit.lang);
+      const exactAccentMatch = !targetAccent || eLang === targetAccent;
+      const exactLangMatch = !targetLangPrefix || eLang.split('-')[0] === targetLangPrefix;
       const exactGenderMatch = targetGender === 'any' || vg === targetGender;
       return {
         voice: explicit,
         pitch: computePitchAdjustment(targetGender, vg),
         exactAccentMatch,
+        exactLangMatch,
         exactGenderMatch,
         detectedGender: vg,
       };
@@ -120,6 +244,7 @@ export function resolveBestVoice(voices = [], { voiceURI = '', accent = 'auto', 
       voice: null,
       pitch: computePitchAdjustment(targetGender, 'neutral'),
       exactAccentMatch: false,
+      exactLangMatch: false,
       exactGenderMatch: targetGender === 'any',
       detectedGender: 'neutral',
     };
@@ -158,13 +283,16 @@ export function resolveBestVoice(voices = [], { voiceURI = '', accent = 'auto', 
   }
 
   const detectedGender = inferVoiceGender(bestVoice);
-  const exactAccentMatch = !targetAccent || normalizeLangTag(bestVoice?.lang) === targetAccent;
+  const bestLang = normalizeLangTag(bestVoice?.lang);
+  const exactAccentMatch = !targetAccent || bestLang === targetAccent;
+  const exactLangMatch = !targetLangPrefix || bestLang.split('-')[0] === targetLangPrefix;
   const exactGenderMatch = targetGender === 'any' || detectedGender === targetGender;
 
   return {
     voice: bestVoice,
     pitch: computePitchAdjustment(targetGender, detectedGender),
     exactAccentMatch,
+    exactLangMatch,
     exactGenderMatch,
     detectedGender,
   };
@@ -180,13 +308,57 @@ function computePitchAdjustment(targetGender, matchedVoiceGender) {
   return 1.0;
 }
 
-export function describeResolvedVoice(resolved, targetGender = 'any') {
+export function describeResolvedVoice(resolved, targetGender = 'any', targetAccent = 'auto') {
   if (!resolved?.voice) return 'Using system default speech voice';
   const suffix =
     targetGender && targetGender !== 'any' && !resolved.exactGenderMatch
       ? ` • ${targetGender} vocal pitch applied`
       : '';
-  return `Active voice: ${resolved.voice.name} (${resolved.voice.lang})${suffix}`;
+  const fallbackNote =
+    targetAccent && targetAccent !== 'auto' && !resolved.exactLangMatch
+      ? ` • Phonetic fallback for ${formatAccentLabel(targetAccent)}`
+      : '';
+  return `Active voice: ${resolved.voice.name} (${resolved.voice.lang})${suffix}${fallbackNote}`;
+}
+
+/**
+ * Determines the effective speech accent & spoken text (with Ethiopic phonetic fallback
+ * when no native Amharic TTS voice is installed on the device).
+ */
+export function prepareSpeechPayload(text, voices = [], prefs = {}, appLanguage = 'en') {
+  const hasEth = /[\u1200-\u137F]/.test(text || '');
+  let effectiveAccent = prefs.accent || 'auto';
+
+  if (effectiveAccent === 'auto') {
+    if (hasEth || appLanguage === 'am') {
+      effectiveAccent = 'am-ET';
+    } else if (appLanguage === 'om') {
+      effectiveAccent = 'om-ET';
+    }
+  }
+
+  const resolved = resolveBestVoice(voices, {
+    voiceURI: prefs.voiceURI || '',
+    accent: effectiveAccent,
+    gender: prefs.gender || 'any',
+  });
+
+  const needsEthiopicFallback =
+    hasEth && voices.length > 0 && !resolved.exactLangMatch;
+
+  const spokenText = needsEthiopicFallback
+    ? transliterateEthiopicToPhonetic(text)
+    : text;
+
+  const lang = resolved.voice?.lang || (effectiveAccent !== 'auto' ? effectiveAccent : 'en-US');
+
+  return {
+    spokenText,
+    resolved,
+    lang,
+    usedPhoneticFallback: needsEthiopicFallback,
+    effectiveAccent,
+  };
 }
 
 export class NaviTTSEngine {
@@ -201,6 +373,7 @@ export class NaviTTSEngine {
     this.voiceURI = '';
     this.accent = 'auto';
     this.gender = 'any';
+    this.language = 'en';
     this.status = 'idle'; // 'idle' | 'speaking' | 'paused'
     this._sessionToken = 0;
   }
@@ -222,10 +395,15 @@ export class NaviTTSEngine {
     }
   }
 
-  setVoicePreferences({ voiceURI = '', accent = 'auto', gender = 'any' } = {}) {
+  setLanguage(lang = 'en') {
+    this.language = lang || 'en';
+  }
+
+  setVoicePreferences({ voiceURI = '', accent = 'auto', gender = 'any', language = null } = {}) {
     this.voiceURI = voiceURI || '';
     this.accent = accent || 'auto';
     this.gender = gender || 'any';
+    if (language) this.language = language;
   }
 
   getResolvedVoiceInfo(overridePrefs = null) {
@@ -237,17 +415,23 @@ export class NaviTTSEngine {
     return resolveBestVoice(this.getVoices(), prefs);
   }
 
-  _configureUtterance(utterance, overridePrefs = null) {
+  _buildUtterance(text, overridePrefs = null) {
+    const prefs = overridePrefs || {
+      voiceURI: this.voiceURI,
+      accent: this.accent,
+      gender: this.gender,
+    };
+    const payload = prepareSpeechPayload(text, this.getVoices(), prefs, this.language);
+    const utterance = new SpeechSynthesisUtterance(payload.spokenText);
     utterance.rate = this.rate;
-    const resolved = this.getResolvedVoiceInfo(overridePrefs);
-    if (resolved.voice) {
-      utterance.voice = resolved.voice;
-      utterance.lang = resolved.voice.lang;
-    } else if (this.accent && this.accent !== 'auto') {
-      utterance.lang = this.accent;
+    if (payload.resolved.voice) {
+      utterance.voice = payload.resolved.voice;
+      utterance.lang = payload.resolved.voice.lang;
+    } else {
+      utterance.lang = payload.lang;
     }
-    utterance.pitch = resolved.pitch;
-    return resolved;
+    utterance.pitch = payload.resolved.pitch;
+    return { utterance, payload };
   }
 
   loadBlocks(speakableBlocks = [], startIndex = 0) {
@@ -275,8 +459,7 @@ export class NaviTTSEngine {
     this._sessionToken += 1;
     const token = this._sessionToken;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(introText);
-    this._configureUtterance(utterance);
+    const { utterance } = this._buildUtterance(introText);
 
     this.status = 'speaking';
     this.onStateChange('speaking', startIndex);
@@ -337,8 +520,7 @@ export class NaviTTSEngine {
       return;
     }
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    this._configureUtterance(utterance, overridePrefs);
+    const { utterance } = this._buildUtterance(text, overridePrefs);
 
     this.status = 'speaking';
     this.onStateChange('speaking', this.currentIndex);
@@ -378,8 +560,7 @@ export class NaviTTSEngine {
     window.speechSynthesis.cancel();
 
     const block = this.blocks[index];
-    const utterance = new SpeechSynthesisUtterance(block.text);
-    this._configureUtterance(utterance);
+    const { utterance } = this._buildUtterance(block.text);
 
     utterance.onend = () => {
       if (token !== this._sessionToken || this.status !== 'speaking') return;

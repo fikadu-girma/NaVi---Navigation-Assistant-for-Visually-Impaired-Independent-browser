@@ -7,8 +7,9 @@ import {
   buildSearchResultsPage,
   buildWelcomePage,
   buildYouTubeSearchPage,
-  NAVIGATION_GUIDE_SECTIONS,
+  getNavigationGuideSections,
 } from '../shared/default-pages.js';
+import { getLanguageMeta, normalizeAppLanguage, t } from '../shared/i18n.js';
 import { buildElementDirectorySpeech, matchPageElement, parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
 import {
   formatExamReviewSpeech,
@@ -47,14 +48,15 @@ let lastWebviewUrl = '';
 const tts = new NaviTTSEngine({
   onStateChange: (status, idx) => {
     state.speechStatus = status;
+    const lang = normalizeAppLanguage(state.settings.language);
     const tab = getActiveTab(state);
     const total = tab.page?.speakableBlocks?.length || 0;
     if (status === 'speaking') {
-      state.statusText = `Speaking paragraph ${idx + 1} of ${total} • Press Space to pause`;
+      state.statusText = t(lang, 'statusSpeaking', { current: idx + 1, total });
     } else if (status === 'paused') {
-      state.statusText = `Speech paused at paragraph ${idx + 1} of ${total} • Press Space to resume`;
+      state.statusText = t(lang, 'statusPaused', { current: idx + 1, total });
     } else {
-      state.statusText = `Ready • ${total} speakable blocks • Press Space to read page`;
+      state.statusText = t(lang, 'statusReadyBlocks', { total });
     }
     renderToolbar(state);
     renderReader(state);
@@ -76,7 +78,8 @@ const tts = new NaviTTSEngine({
     }
   },
   onComplete: () => {
-    state.statusText = 'Finished reading page • Press Space to read again';
+    const lang = normalizeAppLanguage(state.settings.language);
+    state.statusText = t(lang, 'statusFinishedReading');
     renderToolbar(state);
   },
 });
@@ -84,9 +87,10 @@ const tts = new NaviTTSEngine({
 const voice = new NaviVoiceEngine({
   onListeningChange: (listening) => {
     state.isListening = listening;
+    const lang = normalizeAppLanguage(state.settings.language);
     state.statusText = listening
-      ? 'Listening for voice command (try "Read page", "Next heading", or "Go to wikipedia.org")'
-      : 'Microphone muted • Press M or select Speak command';
+      ? t(lang, 'statusListening')
+      : t(lang, 'statusMicMuted');
     renderToolbar(state);
     renderMobileDock(state);
   },
@@ -107,6 +111,7 @@ const voice = new NaviVoiceEngine({
 
 function applyThemeAndRootClasses() {
   const html = document.documentElement;
+  html.lang = normalizeAppLanguage(state.settings.language);
   if (state.settings.theme === 'dark') {
     html.classList.add('dark');
   } else {
@@ -131,13 +136,61 @@ function syncWebviewA11y() {
 function syncTtsToActiveTab() {
   const tab = getActiveTab(state);
   const blocks = tab.page?.speakableBlocks || [];
+  const lang = normalizeAppLanguage(state.settings.language);
+  voice.setLanguage(lang);
+  tts.setLanguage(lang);
   tts.setRate(state.settings.speechRate);
   tts.setVoicePreferences({
     voiceURI: state.settings.voiceURI,
     accent: state.settings.voiceAccent,
     gender: state.settings.voiceGender,
+    language: lang,
   });
   tts.loadBlocks(blocks, tab.activeParagraphIndex || 0);
+}
+
+function rebuildInternalTabForLanguage(tab, lang) {
+  let rebuilt = null;
+  if (tab.url === 'navi://welcome') rebuilt = buildWelcomePage(lang);
+  else if (tab.url === 'navi://home') rebuilt = buildHomePage(lang);
+  else if (tab.url === 'navi://guide') rebuilt = buildGuidePage(lang);
+  else if (tab.url === 'navi://exam-practice') rebuilt = buildPracticeExamPage(lang);
+  if (rebuilt) {
+    tab.page = rebuilt;
+    tab.title = rebuilt.title;
+    const maxIdx = Math.max(0, (rebuilt.speakableBlocks?.length || 1) - 1);
+    tab.activeParagraphIndex = Math.min(tab.activeParagraphIndex || 0, maxIdx);
+  }
+  tab.summaryBullets = summarizePage(tab.page, lang);
+}
+
+function setAppLanguage(newLang, announce = true) {
+  const code = normalizeAppLanguage(newLang);
+  const prevCode = normalizeAppLanguage(state.settings.language);
+  state.settings.language = code;
+
+  // Keep speech accent aligned if user hasn't pinned a specific non-matching accent
+  const meta = getLanguageMeta(code);
+  const prevMeta = getLanguageMeta(prevCode);
+  if (state.settings.voiceAccent === 'auto' || state.settings.voiceAccent === prevMeta.bcp47) {
+    state.settings.voiceAccent = code === 'en' ? 'auto' : meta.bcp47;
+    state.settings.voiceURI = '';
+  }
+
+  for (const tab of state.tabs) {
+    rebuildInternalTabForLanguage(tab, code);
+  }
+
+  tts.stop(false);
+  state.speechStatus = 'idle';
+  syncTtsToActiveTab();
+  const msg = t(code, 'statusLanguageChanged', { name: meta.nativeLabel });
+  state.statusText = msg;
+  persistState();
+  renderAll();
+  if (announce) {
+    tts.speakOneShot(msg);
+  }
 }
 
 function renderAll() {
@@ -264,21 +317,22 @@ function renderLiveWebviewSection() {
   if (!showLive) return;
 
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const isInternal = tab.url.startsWith('navi://');
 
   banner.innerHTML = `
     <div class="flex items-center gap-gutter-sm">
       <span class="material-symbols-outlined text-light-secondary dark:text-dark-secondary text-title-md" aria-hidden="true">web</span>
       <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
-        ${platformBridge.isDesktopElectron ? 'Live Chromium Engine' : 'Live Web Preview'} • ${escapeHtml(tab.title)}
+        ${escapeHtml(platformBridge.isDesktopElectron ? t(lang, 'liveChromiumTitle') : t(lang, 'livePreviewTitle'))} • ${escapeHtml(tab.title)}
       </span>
     </div>
     <div class="flex items-center gap-gutter-xs">
       <button type="button" data-action="extract-from-live" class="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm">
-        Sync AI & Speech
+        ${escapeHtml(t(lang, 'syncAiSpeech'))}
       </button>
       <button type="button" data-action="set-view-mode" data-mode="reader" class="px-gutter-sm py-1 rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
-        Reader View
+        ${escapeHtml(t(lang, 'readerViewBtn'))}
       </button>
     </div>
   `;
@@ -290,7 +344,7 @@ function renderLiveWebviewSection() {
       <div class="w-full h-full flex flex-col items-center justify-center p-gutter-lg text-center gap-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface">
         <span class="material-symbols-outlined text-display-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">article</span>
         <p class="font-body text-body-lg max-w-md">
-          <strong>${escapeHtml(tab.title)}</strong> is a built-in Navi accessible page. Enter any external URL (like <code>en.wikipedia.org</code>) to browse the live web here, or switch to Reader View.
+          ${escapeHtml(t(lang, 'internalLiveHint', { title: tab.title }))}
         </p>
       </div>
     `;
@@ -308,8 +362,8 @@ function renderLiveWebviewSection() {
     container.innerHTML = `
       <div class="w-full h-full flex flex-col">
         <div class="px-gutter-md py-gutter-xs bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm flex items-center justify-between gap-gutter-sm">
-          <span>Mobile/Web note: Some sites block embedded frames. Use Reader View for 100% accessible access or open externally.</span>
-          <a href="${escapeHtml(tab.url)}" target="_blank" rel="noopener noreferrer" class="underline font-semibold shrink-0">Open in new tab</a>
+          <span>${escapeHtml(t(lang, 'mobileIframeNote'))}</span>
+          <a href="${escapeHtml(tab.url)}" target="_blank" rel="noopener noreferrer" class="underline font-semibold shrink-0">${escapeHtml(t(lang, 'openInNewTab'))}</a>
         </div>
         <iframe src="${escapeHtml(tab.url)}" title="${escapeHtml(tab.title)}" class="w-full flex-1 border-0 bg-white" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
       </div>
@@ -319,6 +373,7 @@ function renderLiveWebviewSection() {
 
 async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {}) {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const parsed = normalizeUrlInput(rawInput);
 
   tts.stop(false);
@@ -328,17 +383,17 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   if (parsed.type === 'internal') {
     const page =
       parsed.url === 'navi://welcome'
-        ? buildWelcomePage()
+        ? buildWelcomePage(lang)
         : parsed.url === 'navi://exam-practice'
-        ? buildPracticeExamPage()
+        ? buildPracticeExamPage(lang)
         : parsed.url === 'navi://guide'
-        ? buildGuidePage()
-        : buildHomePage();
+        ? buildGuidePage(lang)
+        : buildHomePage(lang);
     tab.url = page.url;
     tab.title = page.title;
     tab.page = page;
     tab.activeParagraphIndex = page.url === 'navi://welcome' ? 1 : 0;
-    tab.summaryBullets = summarizePage(page);
+    tab.summaryBullets = summarizePage(page, lang);
     tab.examSession = {
       active: Boolean(page.exam),
       currentIndex: 0,
@@ -351,10 +406,10 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
       tab.historyIndex = tab.history.length - 1;
     }
     syncTtsToActiveTab();
-    state.statusText = `Opened ${page.title}`;
+    state.statusText = t(lang, 'statusOpened', { title: page.title });
     renderAll();
     if (page.exam) {
-      speakCurrentExamQuestion(`Exam opened: ${page.title}. ${page.exam.questions.length} questions.`);
+      speakCurrentExamQuestion(`${page.title}.`);
     }
     return;
   }
@@ -362,23 +417,23 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   if (parsed.type === 'search') {
     tab.loading = true;
     tab.url = `navi://search?q=${encodeURIComponent(parsed.query)}`;
-    tab.title = `Search: ${parsed.query}`;
-    state.statusText = `Searching web for "${parsed.query}"...`;
+    tab.title = `${parsed.query}`;
+    state.statusText = t(lang, 'statusSearching', { query: parsed.query });
     renderAll();
 
-    const searchRes = await platformBridge.searchWeb(parsed.query);
+    const searchRes = await platformBridge.searchWeb(parsed.query, lang);
     tab.loading = false;
-    const page = buildSearchResultsPage(parsed.query, searchRes.results || []);
+    const page = buildSearchResultsPage(parsed.query, searchRes.results || [], lang);
     tab.page = page;
     tab.activeParagraphIndex = 0;
-    tab.summaryBullets = summarizePage(page);
+    tab.summaryBullets = summarizePage(page, lang);
     if (pushHistory) {
       tab.history = tab.history.slice(0, tab.historyIndex + 1);
       tab.history.push(tab.url);
       tab.historyIndex = tab.history.length - 1;
     }
     syncTtsToActiveTab();
-    state.statusText = `Found ${page.searchResults.length} results for ${parsed.query}`;
+    state.statusText = t(lang, 'statusFoundResults', { count: page.searchResults.length, query: parsed.query });
     renderAll();
     if (autoSpeak ?? state.settings.autoReadOnLoad) {
       tts.speakThenPlay(page.siteOverview?.spokenBriefing || '', 0);
@@ -391,7 +446,7 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   tab.loading = true;
   tab.url = targetUrl;
   tab.title = targetUrl.replace(/^https?:\/\//i, '').split('/')[0];
-  state.statusText = `Loading ${tab.title}...`;
+  state.statusText = t(lang, 'statusLoadingUrl', { title: tab.title });
   if (pushHistory && tab.history[tab.historyIndex] !== targetUrl) {
     tab.history = tab.history.slice(0, tab.historyIndex + 1);
     tab.history.push(targetUrl);
@@ -399,12 +454,12 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   }
   renderAll();
 
-  const res = await platformBridge.fetchPage(targetUrl);
+  const res = await platformBridge.fetchPage(targetUrl, lang);
   tab.loading = false;
 
   if (!res.ok || !res.page) {
     tab.error = res.error || `Could not load ${targetUrl}.`;
-    state.statusText = `Error loading ${targetUrl}. Try Live Web View or check address.`;
+    state.statusText = t(lang, 'statusLoadError', { url: targetUrl });
     renderAll();
     return;
   }
@@ -413,7 +468,7 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   tab.url = res.page.url || targetUrl;
   tab.title = res.page.title || tab.title;
   tab.activeParagraphIndex = 0;
-  tab.summaryBullets = summarizePage(res.page);
+  tab.summaryBullets = summarizePage(res.page, lang);
   tab.qaMessages = [];
   tab.examSession = {
     active: Boolean(res.page.exam),
@@ -431,7 +486,12 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   persistState();
 
   syncTtsToActiveTab();
-  state.statusText = `Loaded ${tab.title} • ${res.page.headings?.length || 0} headings • ${res.page.buttons?.length || 0} buttons • ${res.page.links?.length || 0} links`;
+  state.statusText = t(lang, 'statusLoadedSummary', {
+    title: tab.title,
+    headings: res.page.headings?.length || 0,
+    buttons: res.page.buttons?.length || 0,
+    links: res.page.links?.length || 0,
+  });
 
   if (platformBridge.isDesktopElectron && (res.page.socialPlatform || res.page.media)) {
     state.viewMode = 'split';
@@ -451,9 +511,10 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
 
 function jumpHeading(direction = 1) {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const headings = tab.page?.headings || [];
   if (headings.length === 0) {
-    state.statusText = 'No headings found on this page.';
+    state.statusText = t(lang, 'statusNoHeadings');
     renderToolbar(state);
     return;
   }
@@ -484,7 +545,7 @@ function jumpHeading(direction = 1) {
     tts.loadBlocks(speakable, tab.activeParagraphIndex);
   }
 
-  state.statusText = `Heading: ${chosen.text}`;
+  state.statusText = t(lang, 'statusHeading', { text: chosen.text });
   renderToolbar(state);
   renderReader(state);
   tts.speakOneShot(chosen.text);
@@ -492,21 +553,22 @@ function jumpHeading(direction = 1) {
 
 async function handleAiAction(mode, customQuestion = '') {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const page = tab.page;
   const activePara = page?.speakableBlocks?.[tab.activeParagraphIndex]?.text || '';
 
   const labelMap = {
-    explain: 'Explain this page simply',
-    headings: 'List headings on this page',
-    terms: 'What are the key terms?',
-    images: 'Describe images on this page',
-    summary: 'Summarize this page',
+    explain: t(lang, 'explainSimply'),
+    headings: t(lang, 'listHeadings'),
+    terms: t(lang, 'keyTerms'),
+    images: t(lang, 'describeImages'),
+    summary: t(lang, 'pageSummaryTitle'),
   };
 
-  const userQuestion = customQuestion || labelMap[mode] || 'Summarize this page';
+  const userQuestion = customQuestion || labelMap[mode] || t(lang, 'pageSummaryTitle');
   tab.qaMessages.push({ role: 'user', text: userQuestion });
   state.aiDrawerOpen = true;
-  state.statusText = 'Navi AI is analyzing the page...';
+  state.statusText = t(lang, 'statusAiAnalyzing');
   renderAiDrawer(state);
   renderToolbar(state);
 
@@ -543,7 +605,8 @@ async function handleAiAction(mode, customQuestion = '') {
 
 function speakDirectory(kind) {
   const tab = getActiveTab(state);
-  const text = buildElementDirectorySpeech(tab.page, kind);
+  const lang = normalizeAppLanguage(state.settings.language);
+  const text = buildElementDirectorySpeech(tab.page, kind, lang);
   state.statusText = text.slice(0, 100) + (text.length > 100 ? '...' : '');
   renderToolbar(state);
   tts.speakOneShot(text);
@@ -646,9 +709,15 @@ async function openLocalDocument() {
 
 function startStudyQuizFromActivePage() {
   const tab = getActiveTab(state);
-  const quiz = generateStudyQuizFromPage(tab.page);
+  const lang = normalizeAppLanguage(state.settings.language);
+  const quiz = generateStudyQuizFromPage(tab.page, lang);
   if (!quiz) {
-    const msg = 'Not enough text on this page to generate a study quiz. Open a PDF book, PowerPoint, or article first.';
+    const msg =
+      lang === 'am'
+        ? 'የጥናት ፈተና ለማዘጋጀት በዚህ ገጽ ላይ በቂ ጽሑፍ የለም። መጀመሪያ PDF፣ PowerPoint ወይም ጽሑፍ ይክፈቱ።'
+        : lang === 'om'
+        ? 'Qormaata qopheessuuf fuula kana irratti barreeffamni gahaan hin jiru. Jalqaba kitaaba PDF ykn PowerPoint bani.'
+        : 'Not enough text on this page to generate a study quiz. Open a PDF book, PowerPoint, or article first.';
     state.statusText = msg;
     renderToolbar(state);
     tts.speakOneShot(msg);
@@ -657,28 +726,34 @@ function startStudyQuizFromActivePage() {
   tab.page = { ...tab.page, exam: quiz };
   tab.examSession = { active: true, currentIndex: 0, pendingAnswer: null, pendingSubmit: false };
   renderReader(state);
-  speakCurrentExamQuestion(`Generated a ${quiz.questions.length}-question study quiz from ${tab.title}.`);
+  speakCurrentExamQuestion(`${quiz.title}.`);
 }
 
 function speakCurrentExamQuestion(prefix = '') {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const exam = tab.page?.exam;
   if (!exam?.questions?.length) return;
   const idx = Math.max(0, Math.min(tab.examSession.currentIndex || 0, exam.questions.length - 1));
   tab.examSession.currentIndex = idx;
   const q = exam.questions[idx];
-  const speech = `${prefix ? prefix + ' ' : ''}${formatQuestionForSpeech(q, exam.questions.length)}`;
-  state.statusText = `Question ${q.index} of ${exam.questions.length}`;
+  const speech = `${prefix ? prefix + ' ' : ''}${formatQuestionForSpeech(q, exam.questions.length, lang)}`;
+  state.statusText = t(lang, 'examProgressMeta', {
+    current: q.index,
+    total: exam.questions.length,
+    answered: exam.questions.filter((item) => item.confirmed).length,
+  });
   renderToolbar(state);
   tts.speakOneShot(speech);
 }
 
 function proposeExamAnswer(answer, label) {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   if (!tab.page?.exam) return;
   tab.examSession.pendingAnswer = { answer, label: label || answer };
   tab.examSession.pendingSubmit = false;
-  const msg = `You selected ${tab.examSession.pendingAnswer.label}. Say confirm answer to record it, or say change answer.`;
+  const msg = t(lang, 'pendingAnswerBanner', { label: tab.examSession.pendingAnswer.label });
   state.statusText = msg;
   renderReader(state);
   renderToolbar(state);
@@ -687,6 +762,7 @@ function proposeExamAnswer(answer, label) {
 
 function confirmExamAnswer() {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const exam = tab.page?.exam;
   const pending = tab.examSession?.pendingAnswer;
   if (!exam || !pending) return;
@@ -716,9 +792,20 @@ function confirmExamAnswer() {
   if (nextIdx < exam.questions.length) {
     tab.examSession.currentIndex = nextIdx;
     renderReader(state);
-    speakCurrentExamQuestion(`Recorded answer for question ${q.index}.`);
+    const recNote =
+      lang === 'am'
+        ? `የጥያቄ ${q.index} መልስ ተመዝግቧል።`
+        : lang === 'om'
+        ? `Deebiin gaaffii ${q.index} galmaa'eera.`
+        : `Recorded answer for question ${q.index}.`;
+    speakCurrentExamQuestion(recNote);
   } else {
-    const doneMsg = `Recorded answer for question ${q.index}. All ${exam.questions.length} questions answered. Say review answers or submit exam.`;
+    const doneMsg =
+      lang === 'am'
+        ? `ሁሉም ${exam.questions.length} ጥያቄዎች ተመልሰዋል። መልሶችን ገምግም ወይም ፈተናውን አስገባ ይበሉ።`
+        : lang === 'om'
+        ? `Gaaffileen ${exam.questions.length} hundi deebi'aniiru. Deebiiwwan ilaali ykn qormaata ergi jedhi.`
+        : `Recorded answer for question ${q.index}. All ${exam.questions.length} questions answered. Say review answers or submit exam.`;
     state.statusText = doneMsg;
     renderReader(state);
     renderToolbar(state);
@@ -728,10 +815,13 @@ function confirmExamAnswer() {
 
 function cancelExamAnswer() {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   if (!tab.examSession) return;
   tab.examSession.pendingAnswer = null;
   renderReader(state);
-  speakCurrentExamQuestion('Answer cleared.');
+  speakCurrentExamQuestion(
+    lang === 'am' ? 'መልስ ተሰርዟል።' : lang === 'om' ? 'Deebiin haqameera.' : 'Answer cleared.'
+  );
 }
 
 function moveExamQuestion(deltaOrIndex, isAbsolute = false) {
@@ -749,7 +839,8 @@ function moveExamQuestion(deltaOrIndex, isAbsolute = false) {
 
 function reviewExamAnswers() {
   const tab = getActiveTab(state);
-  const speech = formatExamReviewSpeech(tab.page?.exam);
+  const lang = normalizeAppLanguage(state.settings.language);
+  const speech = formatExamReviewSpeech(tab.page?.exam, lang);
   state.statusText = speech.slice(0, 100) + '...';
   renderToolbar(state);
   tts.speakOneShot(speech);
@@ -757,12 +848,13 @@ function reviewExamAnswers() {
 
 function requestExamSubmit() {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const exam = tab.page?.exam;
   if (!exam) return;
   const answered = exam.questions.filter((q) => q.confirmed).length;
   tab.examSession.pendingSubmit = true;
   tab.examSession.pendingAnswer = null;
-  const prompt = `Confirm exam submission: ${answered} of ${exam.questions.length} questions confirmed. Say confirm submit to finalize and submit, or say cancel.`;
+  const prompt = t(lang, 'pendingSubmitBanner', { answered, total: exam.questions.length });
   state.statusText = prompt;
   renderReader(state);
   renderToolbar(state);
@@ -771,10 +863,11 @@ function requestExamSubmit() {
 
 async function confirmExamSubmit() {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const exam = tab.page?.exam;
   if (!exam) return;
 
-  const receipt = gradeAndSummarizeSubmission(exam);
+  const receipt = gradeAndSummarizeSubmission(exam, lang);
   exam.submitted = true;
   tab.examSession.pendingSubmit = false;
   tab.examSession.active = false;
@@ -928,24 +1021,25 @@ function sendMediaControl(cmd) {
 
 async function searchSocialPlatformInBrowser(platform, query) {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   tts.stop(false);
   tab.loading = true;
   tab.error = null;
   tab.url = `navi://${platform}-search?q=${encodeURIComponent(query)}`;
   tab.title = `${platform.toUpperCase()}: ${query}`;
-  state.statusText = `Searching ${platform} for "${query}"...`;
+  state.statusText = t(lang, 'statusSearching', { query: `${platform} ${query}` });
   renderAll();
 
-  const res = await platformBridge.searchSocial(platform, query);
+  const res = await platformBridge.searchSocial(platform, query, lang);
   tab.loading = false;
   const items = res.results || [];
   const page =
     platform === 'youtube'
-      ? buildYouTubeSearchPage(query, items)
-      : buildSearchResultsPage(`${platform}: ${query}`, items);
+      ? buildYouTubeSearchPage(query, items, lang)
+      : buildSearchResultsPage(`${platform}: ${query}`, items, lang);
   tab.page = page;
   tab.activeParagraphIndex = 0;
-  tab.summaryBullets = summarizePage(page);
+  tab.summaryBullets = summarizePage(page, lang);
   if (tab.history[tab.historyIndex] !== tab.url) {
     tab.history = tab.history.slice(0, tab.historyIndex + 1);
     tab.history.push(tab.url);
@@ -1017,9 +1111,13 @@ async function handleVoiceTranscript(transcript) {
   }
 
   const cmd = parseVoiceCommand(transcript);
+  const lang = normalizeAppLanguage(state.settings.language);
   state.statusText = `Heard "${transcript}"`;
 
   switch (cmd.intent) {
+    case 'switch_language':
+      setAppLanguage(cmd.language, true);
+      return;
     case 'open_local_file':
       await openLocalDocument();
       return;
@@ -1240,26 +1338,36 @@ async function handleVoiceTranscript(transcript) {
       renderModal(state, tts.getVoices());
       speakNavigationGuide();
       break;
-    case 'voice_gender':
+    case 'voice_gender': {
       state.settings.voiceGender = cmd.gender;
       state.settings.voiceURI = '';
       syncTtsToActiveTab();
       persistState();
-      state.statusText = `Voice gender set to ${cmd.gender}`;
+      const genderLabel =
+        cmd.gender === 'male'
+          ? t(lang, 'genderMale')
+          : cmd.gender === 'female'
+          ? t(lang, 'genderFemale')
+          : t(lang, 'genderAny');
+      const gMsg = t(lang, 'voiceGenderSwitched', { gender: genderLabel });
+      state.statusText = gMsg;
       renderToolbar(state);
-      tts.speakOneShot(`Switched to ${cmd.gender} voice.`);
+      tts.speakOneShot(gMsg);
       break;
-    case 'voice_accent':
+    }
+    case 'voice_accent': {
       state.settings.voiceAccent = cmd.accent;
       state.settings.voiceURI = '';
       syncTtsToActiveTab();
       persistState();
-      state.statusText = `Voice accent set to ${formatAccentLabel(cmd.accent)}`;
+      const aMsg = t(lang, 'voiceAccentSwitched', { label: formatAccentLabel(cmd.accent) });
+      state.statusText = aMsg;
       renderToolbar(state);
-      tts.speakOneShot(`Switched accent to ${formatAccentLabel(cmd.accent)}.`);
+      tts.speakOneShot(aMsg);
       break;
+    }
     default:
-      state.statusText = `Command not recognized: "${transcript}". Try "Read page", "Next heading", or "Go to wikipedia.org".`;
+      state.statusText = t(lang, 'statusUnrecognizedCmd', { transcript });
       renderToolbar(state);
       tts.speakOneShot(state.statusText);
   }
@@ -1274,14 +1382,15 @@ function triggerHistory(delta) {
 }
 
 function openNewTab(url = 'navi://home') {
+  const lang = normalizeAppLanguage(state.settings.language);
   tts.stop(false);
-  const newTab = createTab(url);
+  const newTab = createTab(url, null, lang);
   state.tabs.push(newTab);
   state.activeTabId = newTab.id;
   state.activeModal = null;
   lastWebviewUrl = '';
   syncTtsToActiveTab();
-  state.statusText = `Opened new tab (${state.tabs.length} open)`;
+  state.statusText = t(lang, 'statusNewTab', { count: state.tabs.length });
   renderAll();
   const urlInput = document.getElementById('url-input');
   if (urlInput) {
@@ -1291,7 +1400,8 @@ function openNewTab(url = 'navi://home') {
 }
 
 function switchTab(tabId) {
-  if (!state.tabs.some((t) => t.id === tabId)) return;
+  if (!state.tabs.some((tItem) => tItem.id === tabId)) return;
+  const lang = normalizeAppLanguage(state.settings.language);
   tts.stop(false);
   state.speechStatus = 'idle';
   state.activeTabId = tabId;
@@ -1299,13 +1409,13 @@ function switchTab(tabId) {
   lastWebviewUrl = '';
   syncTtsToActiveTab();
   const tab = getActiveTab(state);
-  state.statusText = `Switched to tab: ${tab.title}`;
+  state.statusText = t(lang, 'statusSwitchedTab', { title: tab.title });
   renderAll();
 }
 
 function closeTab(tabId) {
   if (state.tabs.length <= 1) return;
-  const idx = state.tabs.findIndex((t) => t.id === tabId);
+  const idx = state.tabs.findIndex((tItem) => tItem.id === tabId);
   if (idx === -1) return;
   state.tabs.splice(idx, 1);
   if (state.activeTabId === tabId) {
@@ -1318,10 +1428,12 @@ function closeTab(tabId) {
 }
 
 function speakNavigationGuide() {
-  const speech = NAVIGATION_GUIDE_SECTIONS.map(
-    (sec) => `${sec.title}. ${sec.items.map((it) => `${it.key}: ${it.desc}`).join(' ')}`
-  ).join(' ');
-  state.statusText = 'Reading Voice and Keyboard Navigation Guide aloud.';
+  const lang = normalizeAppLanguage(state.settings.language);
+  const sections = getNavigationGuideSections(lang);
+  const speech = sections
+    .map((sec) => `${sec.title}. ${sec.items.map((it) => `${it.key}: ${it.desc}`).join(' ')}`)
+    .join(' ');
+  state.statusText = t(lang, 'guideTitle');
   renderToolbar(state);
   tts.speakOneShot(speech);
 }
@@ -1342,11 +1454,12 @@ function stepExamOption(delta) {
         : q.options.length - 1
       : (curIdx + delta + q.options.length) % q.options.length;
   const opt = q.options[nextIdx];
-  proposeExamAnswer(opt.key, `Option ${opt.key}: ${opt.label}`);
+  proposeExamAnswer(opt.key, `${opt.key}: ${opt.label}`);
   return true;
 }
 
 function stepSpeechSpeed(delta, clamp = false) {
+  const lang = normalizeAppLanguage(state.settings.language);
   let idx = SPEECH_SPEEDS.indexOf(state.settings.speechRate);
   if (idx === -1) idx = SPEECH_SPEEDS.indexOf(1.1);
   const nextIdx = clamp
@@ -1356,20 +1469,21 @@ function stepSpeechSpeed(delta, clamp = false) {
   tts.setRate(state.settings.speechRate);
   const boundaryNote =
     clamp && nextIdx === 0
-      ? ' (minimum)'
+      ? t(lang, 'speedMinNote')
       : clamp && nextIdx === SPEECH_SPEEDS.length - 1
-      ? ' (maximum)'
+      ? t(lang, 'speedMaxNote')
       : '';
-  state.statusText = `Speech speed set to ${state.settings.speechRate}x${boundaryNote}`;
+  state.statusText = t(lang, 'statusSpeedSet', { rate: state.settings.speechRate, note: boundaryNote });
   persistState();
   renderToolbar(state);
   if (clamp) {
-    tts.speakOneShot(`Speed ${state.settings.speechRate}x${boundaryNote}`);
+    tts.speakOneShot(t(lang, 'speedAnnouncement', { rate: state.settings.speechRate, note: boundaryNote }));
   }
 }
 
 function jumpParagraph(delta, speakOnMove = false) {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const total = tab.page?.speakableBlocks?.length || 0;
   if (total === 0) return;
   const next = Math.max(0, Math.min(total - 1, (tab.activeParagraphIndex || 0) + delta));
@@ -1380,22 +1494,23 @@ function jumpParagraph(delta, speakOnMove = false) {
     return;
   }
   tts.loadBlocks(tab.page.speakableBlocks, next);
-  state.statusText = `Paragraph ${next + 1} of ${total}`;
+  state.statusText = t(lang, 'statusParagraphPos', { current: next + 1, total });
   renderToolbar(state);
   renderReader(state);
   const el = block ? document.getElementById(block.id) : null;
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   if (speakOnMove && block?.text) {
-    tts.speakOneShot(`Paragraph ${next + 1} of ${total}. ${block.text}`);
+    tts.speakOneShot(`${t(lang, 'statusParagraphPos', { current: next + 1, total })}. ${block.text}`);
   }
 }
 
 function stepZoom(delta) {
+  const lang = normalizeAppLanguage(state.settings.language);
   const levels = [100, 125, 150, 175, 200];
   const idx = levels.indexOf(state.settings.zoom);
   const next = levels[Math.max(0, Math.min(levels.length - 1, (idx === -1 ? 0 : idx) + delta))];
   state.settings.zoom = next;
-  state.statusText = `Text zoom set to ${next}%`;
+  state.statusText = t(lang, 'statusZoom', { zoom: next });
   persistState();
   renderReader(state);
   renderToolbar(state);
@@ -1403,17 +1518,18 @@ function stepZoom(delta) {
 
 function toggleBookmark() {
   const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
   const existingIdx = state.bookmarks.findIndex((b) => b.url === tab.url);
   if (existingIdx >= 0) {
     state.bookmarks.splice(existingIdx, 1);
-    state.statusText = `Removed bookmark for ${tab.title}`;
+    state.statusText = t(lang, 'statusBookmarkRemoved', { title: tab.title });
   } else {
     state.bookmarks.unshift({
       title: tab.title,
       url: tab.url,
       addedAt: new Date().toISOString(),
     });
-    state.statusText = `Bookmarked ${tab.title}`;
+    state.statusText = t(lang, 'statusBookmarked', { title: tab.title });
   }
   persistState();
   renderToolbar(state);
@@ -1669,18 +1785,17 @@ function wireEventDelegation() {
         }
         break;
       case 'test-voice-settings': {
+        const testLang = normalizeAppLanguage(document.getElementById('set-language')?.value || state.settings.language);
         const accent = document.getElementById('set-voice-accent')?.value || 'auto';
         const gender = document.getElementById('set-voice-gender')?.value || 'any';
         const voiceURI = document.getElementById('set-voice')?.value || '';
         const resolved = resolveBestVoice(tts.getVoices(), { voiceURI, accent, gender });
         const label = resolved.voice ? `${resolved.voice.name}` : formatAccentLabel(accent);
-        tts.speakOneShot(
-          `Hello, I am Navi, your accessible web guide speaking with ${label}.`,
-          { voiceURI, accent, gender }
-        );
+        tts.speakOneShot(t(testLang, 'testVoicePhrase', { label }), { voiceURI, accent, gender });
         break;
       }
       case 'save-settings': {
+        const newLang = normalizeAppLanguage(document.getElementById('set-language')?.value || state.settings.language);
         state.settings.theme = document.getElementById('set-theme')?.value || 'light';
         state.settings.zoom = Number(document.getElementById('set-zoom')?.value || 100);
         state.settings.voiceAccent = document.getElementById('set-voice-accent')?.value || 'auto';
@@ -1698,13 +1813,12 @@ function wireEventDelegation() {
         state.settings.aiEndpoint = document.getElementById('set-ai-endpoint')?.value.trim() || '';
 
         platformBridge.setPrivacyShield(state.settings.privacyShield);
-        tts.setVoicePreferences({
-          voiceURI: state.settings.voiceURI,
-          accent: state.settings.voiceAccent,
-          gender: state.settings.voiceGender,
-        });
         state.activeModal = null;
-        state.statusText = 'Accessibility and voice preferences saved.';
+        if (newLang !== state.settings.language) {
+          setAppLanguage(newLang, false);
+        }
+        syncTtsToActiveTab();
+        state.statusText = t(newLang, 'statusPreferencesSaved');
         persistState();
         renderAll();
         break;
@@ -1716,7 +1830,21 @@ function wireEventDelegation() {
 
   app.addEventListener('change', (e) => {
     const id = e.target?.id;
-    if (id !== 'set-voice-accent' && id !== 'set-voice-gender' && id !== 'set-voice') return;
+    if (id === 'quick-lang-select') {
+      setAppLanguage(e.target.value, true);
+      return;
+    }
+
+    if (id === 'set-language') {
+      const chosenLang = normalizeAppLanguage(e.target.value);
+      const meta = getLanguageMeta(chosenLang);
+      const accentEl = document.getElementById('set-voice-accent');
+      if (accentEl) {
+        accentEl.value = chosenLang === 'en' ? 'auto' : meta.bcp47;
+      }
+    }
+
+    if (id !== 'set-language' && id !== 'set-voice-accent' && id !== 'set-voice-gender' && id !== 'set-voice') return;
 
     const accentEl = document.getElementById('set-voice-accent');
     const genderEl = document.getElementById('set-voice-gender');
@@ -1724,12 +1852,13 @@ function wireEventDelegation() {
     const previewEl = document.getElementById('voice-match-preview');
     if (!accentEl || !genderEl || !voiceEl) return;
 
+    const modalLang = normalizeAppLanguage(document.getElementById('set-language')?.value || state.settings.language);
     const accent = accentEl.value || 'auto';
     const gender = genderEl.value || 'any';
     const allVoices = tts.getVoices();
 
-    if (id === 'set-voice-accent' || id === 'set-voice-gender') {
-      voiceEl.innerHTML = buildVoiceOptionsMarkup(allVoices, { accent, gender, selectedURI: '' });
+    if (id === 'set-language' || id === 'set-voice-accent' || id === 'set-voice-gender') {
+      voiceEl.innerHTML = buildVoiceOptionsMarkup(allVoices, { accent, gender, selectedURI: '', lang: modalLang });
       voiceEl.value = '';
     }
 
@@ -1739,7 +1868,7 @@ function wireEventDelegation() {
         accent,
         gender,
       });
-      previewEl.textContent = describeResolvedVoice(resolved, gender);
+      previewEl.textContent = describeResolvedVoice(resolved, gender, accent);
     }
   });
 
@@ -1914,6 +2043,27 @@ async function bootstrap() {
     if (Array.isArray(saved.bookmarks)) state.bookmarks = saved.bookmarks;
     if (Array.isArray(saved.historyEntries)) state.historyEntries = saved.historyEntries;
   }
+
+  const aiDefaults = await platformBridge.getAiDefaults();
+  if (aiDefaults?.hasGeminiKey) {
+    if (!saved?.settings?.aiProvider || saved.settings.aiProvider === 'local') {
+      state.settings.aiProvider = aiDefaults.defaultProvider || 'gemini';
+    }
+    if (!state.settings.aiModel || state.settings.aiModel === 'gemini-2.5-flash') {
+      state.settings.aiModel = aiDefaults.defaultGeminiModel || 'gemini-3.5-flash-lite';
+    }
+  }
+
+  const savedLang = normalizeAppLanguage(state.settings.language);
+  state.settings.language = savedLang;
+  for (const tab of state.tabs) {
+    rebuildInternalTabForLanguage(tab, savedLang);
+  }
+  const activeTab = getActiveTab(state);
+  state.statusText = t(savedLang, 'statusReadyDefault', {
+    current: (activeTab.activeParagraphIndex || 0) + 1,
+    total: activeTab.page?.speakableBlocks?.length || 1,
+  });
 
   platformBridge.setPrivacyShield(state.settings.privacyShield);
   syncTtsToActiveTab();

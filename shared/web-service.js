@@ -10,6 +10,18 @@ const STANDARD_USER_AGENT =
 const WIKIMEDIA_USER_AGENT =
   'NaviAccessibleBrowser/1.0 (https://navi-browser.local; accessibility-support)';
 
+function buildAcceptLanguage(lang = 'en') {
+  if (lang === 'am') return 'am-ET,am;q=0.95,en-US;q=0.8,en;q=0.7';
+  if (lang === 'om') return 'om-ET,om;q=0.95,en-US;q=0.8,en;q=0.7';
+  return 'en-US,en;q=0.9,am;q=0.5,om;q=0.5';
+}
+
+function getWikipediaHost(lang = 'en', query = '') {
+  if (/[\u1200-\u137F]/.test(query) || lang === 'am') return 'am.wikipedia.org';
+  if (lang === 'om') return 'om.wikipedia.org';
+  return 'en.wikipedia.org';
+}
+
 async function fetchWikipediaViaApi(parsedUrl, fetchImpl) {
   const host = parsedUrl.hostname;
   const match = parsedUrl.pathname.match(/^\/wiki\/(.+)$/);
@@ -37,7 +49,7 @@ async function fetchWikipediaViaApi(parsedUrl, fetchImpl) {
 /**
  * Fetch an external URL and parse it into Navi's Accessible PageModel.
  */
-export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl = fetch } = {}) {
+export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl = fetch, lang = 'en' } = {}) {
   const targetUrl = stripTrackingParams(rawUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -58,7 +70,7 @@ export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl
       headers: {
         'User-Agent': isWikipedia ? WIKIMEDIA_USER_AGENT : STANDARD_USER_AGENT,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
+        'Accept-Language': buildAcceptLanguage(lang),
       },
     });
 
@@ -157,7 +169,7 @@ export async function fetchAndExtractPage(rawUrl, { timeoutMs = 12000, fetchImpl
 /**
  * Search the web via DuckDuckGo HTML with Wikipedia OpenSearch fallback.
  */
-export async function searchWeb(query, fetchImpl = fetch) {
+export async function searchWeb(query, fetchImpl = fetch, lang = 'en') {
   const cleanQuery = (query || '').trim();
   if (!cleanQuery) return [];
 
@@ -170,7 +182,7 @@ export async function searchWeb(query, fetchImpl = fetch) {
       signal: controller.signal,
       headers: {
         'User-Agent': STANDARD_USER_AGENT,
-        'Accept-Language': 'en-US,en;q=0.9',
+        'Accept-Language': buildAcceptLanguage(lang),
       },
     });
     clearTimeout(timer);
@@ -205,11 +217,12 @@ export async function searchWeb(query, fetchImpl = fetch) {
     // Fall through to Wikipedia OpenSearch
   }
 
-  // 2. Fallback: Wikipedia OpenSearch API
+  // 2. Fallback: Wikipedia OpenSearch API (language-aware: am, om, or en)
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000);
-    const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(cleanQuery)}&limit=8&namespace=0&format=json`;
+    const wikiHost = getWikipediaHost(lang, cleanQuery);
+    const wikiUrl = `https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(cleanQuery)}&limit=8&namespace=0&format=json`;
     const res = await fetchImpl(wikiUrl, {
       signal: controller.signal,
       headers: { 'User-Agent': WIKIMEDIA_USER_AGENT },
@@ -369,7 +382,7 @@ export function parseYouTubeSearchHtml(html) {
   }
 }
 
-export async function searchYouTube(query, fetchImpl = fetch) {
+export async function searchYouTube(query, fetchImpl = fetch, lang = 'en') {
   const cleanQuery = (query || '').trim();
   if (!cleanQuery) return [];
 
@@ -381,7 +394,7 @@ export async function searchYouTube(query, fetchImpl = fetch) {
       signal: controller.signal,
       headers: {
         'User-Agent': STANDARD_USER_AGENT,
-        'Accept-Language': 'en-US,en;q=0.9',
+        'Accept-Language': buildAcceptLanguage(lang),
       },
     });
     clearTimeout(timer);
@@ -394,7 +407,7 @@ export async function searchYouTube(query, fetchImpl = fetch) {
     // Fall through to DuckDuckGo scoped search
   }
 
-  const fallback = await searchWeb(`site:youtube.com/watch ${cleanQuery}`, fetchImpl);
+  const fallback = await searchWeb(`site:youtube.com/watch ${cleanQuery}`, fetchImpl, lang);
   return fallback.map((r) => ({
     videoId: extractYouTubeVideoId(r.url),
     title: r.title,
@@ -407,9 +420,9 @@ export async function searchYouTube(query, fetchImpl = fetch) {
   }));
 }
 
-export async function searchSocialPlatform(platform, query, fetchImpl = fetch) {
+export async function searchSocialPlatform(platform, query, fetchImpl = fetch, lang = 'en') {
   if (platform === 'youtube') {
-    return searchYouTube(query, fetchImpl);
+    return searchYouTube(query, fetchImpl, lang);
   }
   const siteMap = {
     tiktok: 'site:tiktok.com',
@@ -419,7 +432,7 @@ export async function searchSocialPlatform(platform, query, fetchImpl = fetch) {
     facebook: 'site:facebook.com',
   };
   const prefix = siteMap[platform] || '';
-  const results = await searchWeb(`${prefix} ${query}`.trim(), fetchImpl);
+  const results = await searchWeb(`${prefix} ${query}`.trim(), fetchImpl, lang);
   return results.map((r) => ({
     ...r,
     source: platform ? platform.toUpperCase() : r.source,

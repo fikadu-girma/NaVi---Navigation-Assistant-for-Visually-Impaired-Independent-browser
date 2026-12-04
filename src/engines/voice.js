@@ -1,6 +1,14 @@
 /**
- * Voice Command Engine using Web Speech Recognition with accessible error handling.
+ * Multilingual Voice Command Engine using Web Speech Recognition
+ * with accessible error handling for English (en-US), Amharic (am-ET), and Afaan Oromo (om-ET).
  */
+
+export function mapLanguageToRecognitionLocale(lang = 'en') {
+  const raw = String(lang || '').toLowerCase();
+  if (raw.startsWith('am')) return 'am-ET';
+  if (raw.startsWith('om')) return 'om-ET';
+  return 'en-US';
+}
 
 export class NaviVoiceEngine {
   constructor({ onListeningChange, onResult, onError }) {
@@ -9,6 +17,11 @@ export class NaviVoiceEngine {
     this.onError = onError || (() => {});
     this.isListening = false;
     this.recognition = null;
+    this.lang = 'en-US';
+  }
+
+  setLanguage(lang = 'en') {
+    this.lang = mapLanguageToRecognitionLocale(lang);
   }
 
   get isSupported() {
@@ -30,7 +43,7 @@ export class NaviVoiceEngine {
     try {
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       const rec = new SpeechRec();
-      rec.lang = 'en-US';
+      rec.lang = this.lang || 'en-US';
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       rec.continuous = false;
@@ -57,6 +70,7 @@ export class NaviVoiceEngine {
           'no-speech': 'No speech heard. Press M or select Speak command to try again.',
           network: 'Voice recognition service offline. Type your command in the voice palette instead.',
           'audio-capture': 'No microphone detected. Type your command in the voice palette instead.',
+          'language-not-supported': `Speech recognition for ${this.lang} is unavailable on this device. Type your command in the voice bar instead.`,
         };
         this.onError(msgMap[event.error] || `Microphone stopped (${event.error}). Press M to try again.`);
       };

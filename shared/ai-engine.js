@@ -1,40 +1,93 @@
 /**
- * Local-first Accessibility AI & Voice Command NLU Engine.
+ * Local-first Multilingual Accessibility AI & Voice Command NLU Engine.
+ * Supports English (en), Amharic (am / አማርኛ), and Afaan Oromo (om / Afaan Oromoo).
  * Works completely offline/without API keys, with optional external LLM hook.
  */
 
+import { normalizeAppLanguage } from './i18n.js';
+
 const STOP_WORDS = new Set([
+  // English
   'the', 'is', 'at', 'which', 'on', 'a', 'an', 'and', 'or', 'but', 'in', 'with',
   'to', 'of', 'for', 'from', 'by', 'as', 'that', 'this', 'these', 'those', 'it',
   'its', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do',
   'does', 'did', 'can', 'could', 'will', 'would', 'should', 'may', 'might', 'what',
   'how', 'why', 'when', 'where', 'who', 'about', 'into', 'through', 'during', 'more',
   'most', 'some', 'such', 'than', 'too', 'very', 'just', 'not', 'only', 'also',
+  // Amharic (አማርኛ)
+  'ነው', 'ናቸው', 'ነበር', 'ነበሩ', 'ይህ', 'ይህን', 'ያ', 'እነዚህ', 'እና', 'ወይም', 'ግን', 'ነገር',
+  'ላይ', 'ውስጥ', 'ወደ', 'ስለ', 'እንደ', 'ጋር', 'ብቻ', 'ደግሞ', 'ሁሉ', 'በጣም', 'ምን', 'እንዴት',
+  'መቼ', 'የት', 'ማን', 'ለምን', 'አለ', 'አሉ', 'የለም', 'ሆኖ', 'ሆነ', 'ሲሆን', 'ከሆነ', 'በላይ',
+  'በታች', 'ይችላል', 'ይችላሉ', 'እዚህ', 'እዚያ', 'በ', 'ለ', 'ከ', 'የ',
+  // Afaan Oromo (Afaan Oromoo)
+  'kan', 'kun', 'sun', 'isa', 'ishee', 'isaan', 'ani', 'ati', 'nuti', 'isin', 'ykn', 'garuu',
+  'akka', 'irra', 'keessa', 'irratti', 'keessatti', 'gara', 'irraa', 'waliin', 'qofa', 'akkasumas',
+  'hunda', 'baay\'ee', 'maal', 'akkam', 'yoom', 'eessa', 'eenyu', 'maaliif', 'jira', 'jiru',
+  'miti', 'dha', 'ture', 'turan', 'ta\'e', 'ta\'a', 'danda\'a', 'danda\'u', 'waa\'ee', 'tokko',
+  'kana', 'sana', 'itti', 'irraan', 'booda', 'dura', 'yeroo',
 ]);
+
+function hasEthiopic(text) {
+  return /[\u1200-\u137F]/.test(text || '');
+}
 
 function tokenize(text) {
   return (text || '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
     .split(/\s+/)
-    .filter((w) => w.length > 2 && !STOP_WORDS.has(w));
+    .map((w) => w.replace(/^['-]+|['-]+$/g, ''))
+    .filter((w) => {
+      if (!w || STOP_WORDS.has(w)) return false;
+      const minLen = hasEthiopic(w) ? 2 : 3;
+      return w.length >= minLen;
+    });
 }
 
 function splitSentences(text) {
   return (text || '')
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?።፧])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length > 25);
+    .filter((s) => s.length >= (hasEthiopic(s) ? 12 : 25));
+}
+
+function normalizeVoiceText(raw) {
+  return (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[።፧፣፤.!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseLocalizedNumber(token) {
+  if (!token) return NaN;
+  const cleaned = token.trim().toLowerCase();
+  if (/^\d+$/.test(cleaned)) return Number(cleaned);
+  const map = {
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+    አንድ: 1, ሁለት: 2, ሶስት: 3, ሦስት: 3, አራት: 4, አምስት: 5, ስድስት: 6, ሰባት: 7, ስምንት: 8, ዘጠኝ: 9, አስር: 10,
+    tokko: 1, lama: 2, sadii: 3, afur: 4, shan: 5, jaha: 6, torba: 7, saddeet: 8, sagal: 9, kudhan: 10,
+  };
+  return map[cleaned] ?? NaN;
 }
 
 /**
- * Extractive page summary returning 3 concise bullet points.
+ * Extractive page summary returning up to 3 concise bullet points.
  */
-export function summarizePage(page) {
-  if (!page) return ['No webpage is loaded yet.'];
+export function summarizePage(page, lang = 'en') {
+  const code = normalizeAppLanguage(lang);
+  if (!page) {
+    if (code === 'am') return ['እስካሁን ምንም ድረ-ገጽ አልተጫነም።'];
+    if (code === 'om') return ['Ammatti fuulli weebii homtuu hin fe\'amne.'];
+    return ['No webpage is loaded yet.'];
+  }
   const paras = (page.blocks || []).filter((b) => b.type === 'paragraph' || b.type === 'quote');
   if (paras.length === 0) {
-    return [page.byline || `Loaded ${page.title}. Switch to Live Web View if this site requires interactive scripts.`];
+    if (page.byline) return [page.byline];
+    if (code === 'am') return [`${page.title} ተጭኗል። ገጹ በይነተገናኝ ስክሪፕቶችን የሚፈልግ ከሆነ ወደ ቀጥታ ድረ-ገጽ እይታ ይቀይሩ።`];
+    if (code === 'om') return [`${page.title} banameera. Yoo fuulli kun iskiriiptii barbaade gara Weebii Kallattiitti jijjiiri.`];
+    return [`Loaded ${page.title}. Switch to Live Web View if this site requires interactive scripts.`];
   }
 
   const allTokens = [];
@@ -58,7 +111,7 @@ export function summarizePage(page) {
 
   const scored = sentences.map((s, order) => {
     let score = s.tokens.reduce((acc, t) => acc + (freq.get(t) || 0), 0) / Math.max(4, s.tokens.length);
-    if (order < 3) score *= 1.3; // lead-sentence priority
+    if (order < 3) score *= 1.3;
     if (s.text.length > 180) score *= 0.85;
     return { ...s, score, order };
   });
@@ -80,10 +133,11 @@ export function summarizePage(page) {
 }
 
 /**
- * Plain-English simplification of the current page or active paragraph.
+ * Plain-language simplification of the current page or active paragraph.
  */
-export function explainSimply(page, activeParagraphText = '') {
-  const bullets = summarizePage(page);
+export function explainSimply(page, activeParagraphText = '', lang = 'en') {
+  const code = normalizeAppLanguage(lang);
+  const bullets = summarizePage(page, code);
   const lead = activeParagraphText
     ? splitSentences(activeParagraphText)[0] || activeParagraphText
     : bullets[0] || '';
@@ -94,16 +148,21 @@ export function explainSimply(page, activeParagraphText = '') {
     .join(' ');
 
   if (!concise && !lead) {
+    if (code === 'am') return `የዚህ ገጽ ርዕስ "${page?.title || 'ያልታወቀ'}" ነው። ክፍሎቹን ለማሰስ ቀጣይ ርዕስ ወይም ገጹን አንብብ ይጠቀሙ።`;
+    if (code === 'om') return `Mata dureen fuula kanaa "${page?.title || 'Hin beekamne'}" dha. Kutaalee ilaaluuf Mata duree itti aanu ykn Fuula dubbisi fayyadami.`;
     return `This page is titled "${page?.title || 'Unknown'}". Use Next heading or Read page to explore its sections.`;
   }
 
+  if (code === 'am') return `በቀላል አማርኛ፦ ${concise || lead}`;
+  if (code === 'om') return `Jechoota salphaadhaan: ${concise || lead}`;
   return `In simple words: ${concise || lead}`;
 }
 
 /**
- * Extract key terms and contextual explanations from page text.
+ * Extract key terms and contextual explanations from page text (English, Amharic, Afaan Oromo).
  */
-export function extractKeyTerms(page) {
+export function extractKeyTerms(page, lang = 'en') {
+  const code = normalizeAppLanguage(lang);
   const paras = (page?.blocks || []).filter((b) => b.type === 'paragraph' || b.type === 'list');
   const text = paras.map((p) => p.text).join(' ');
   const tokens = tokenize(text);
@@ -113,20 +172,30 @@ export function extractKeyTerms(page) {
   }
 
   const topWords = [...counts.entries()]
-    .filter(([word, count]) => count >= 2 && word.length >= 5)
+    .filter(([word, count]) => count >= 2 && word.length >= (hasEthiopic(word) ? 2 : 5))
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
     .map(([word]) => word);
 
   if (topWords.length === 0) {
+    if (code === 'am') return 'በዚህ ገጽ ላይ ተደጋጋሚ ቁልፍ ቃላት አልተገኙም።';
+    if (code === 'om') return 'Fuula kana irratti jechoonni ijoo irra deddeebi\'an hin argamne.';
     return 'No repeated technical terms detected on this page.';
   }
+
+  const defaultDesc =
+    code === 'am'
+      ? 'በዚህ ገጽ ላይ የተሸፈነ ዋና ርዕሰ ጉዳይ።'
+      : code === 'om'
+      ? 'Mata duree ijoo fuula kana irratti ibsame.'
+      : 'Key topic covered on this page.';
 
   const lines = topWords.map((word) => {
     const matchPara = paras.find((p) => p.text.toLowerCase().includes(word));
     const firstSentence = matchPara ? splitSentences(matchPara.text).find((s) => s.toLowerCase().includes(word)) : '';
     const snippet = firstSentence ? firstSentence.slice(0, 120) : '';
-    return `• ${word.charAt(0).toUpperCase() + word.slice(1)}: ${snippet || 'Key topic covered on this page.'}`;
+    const formattedWord = hasEthiopic(word) ? word : word.charAt(0).toUpperCase() + word.slice(1);
+    return `• ${formattedWord}: ${snippet || defaultDesc}`;
   });
 
   return lines.join('\n');
@@ -135,59 +204,93 @@ export function extractKeyTerms(page) {
 /**
  * Question-answering grounded strictly in the loaded webpage's blocks.
  */
-export function answerQuestion(page, question) {
+export function answerQuestion(page, question, lang = 'en') {
+  const code = normalizeAppLanguage(lang);
   const q = (question || '').trim();
-  if (!q) return { answer: 'Please enter or speak a question about this page.', citation: '' };
+  if (!q) {
+    if (code === 'am') return { answer: 'እባክዎ ስለዚህ ገጽ ጥያቄ ያስገቡ ወይም ይናገሩ።', citation: '' };
+    if (code === 'om') return { answer: 'Maaloo waa\'ee fuula kanaa gaaffii galchi ykn dubbadhu.', citation: '' };
+    return { answer: 'Please enter or speak a question about this page.', citation: '' };
+  }
 
-  if (/heading|outline|section|structure/i.test(q)) {
+  if (/heading|outline|section|structure|ርዕስ|ርዕሶች|ክፍሎች|mata duree|qabiyyee|kutaa/i.test(q)) {
     const hs = page?.headings || [];
     if (hs.length === 0) {
+      if (code === 'am') return { answer: 'ይህ ገጽ ምንም የክፍል ርዕሶች የሉትም።', citation: 'የመዋቅር ፍተሻ' };
+      if (code === 'om') return { answer: 'Fuulli kun mata dureewwan kutaa hin qabu.', citation: 'Sakatta\'a caasaa' };
       return { answer: 'This page has no section headings marked up.', citation: 'Structure scan' };
     }
+    const listStr = hs.map((h, i) => `${i + 1}. ${h.text}`).join('; ');
+    if (code === 'am') return { answer: `በዚህ ገጽ ላይ ያሉ ርዕሶች፦ ${listStr}።`, citation: `${hs.length} ርዕሶች` };
+    if (code === 'om') return { answer: `Mata dureewwan fuula kanaa: ${listStr}.`, citation: `Mata duree ${hs.length}` };
+    return { answer: `Headings on this page: ${listStr}.`, citation: `${hs.length} headings` };
+  }
+
+  if (/summarize|summary|tl;?dr|አጠቃልል|ማጠቃለያ|cuunfi|cuunfaa/i.test(q)) {
     return {
-      answer: `Headings on this page: ${hs.map((h, i) => `${i + 1}. ${h.text}`).join('; ')}.`,
-      citation: `${hs.length} headings`,
+      answer: summarizePage(page, code).join(' '),
+      citation: code === 'am' ? 'የገጽ ማጠቃለያ' : code === 'om' ? 'Cuunfaa fuulaa' : 'Page summary',
     };
   }
 
-  if (/summarize|summary|tl;?dr/i.test(q)) {
+  if (/image|picture|photo|figure|icon|ምስል|ምስሎች|ፎቶ|አዶ|suuraa|suuraawwan|mallattoo/i.test(q)) {
     return {
-      answer: summarizePage(page).join(' '),
-      citation: 'Page summary',
+      answer: buildElementDirectorySpeech(page, 'images', code),
+      citation:
+        code === 'am'
+          ? `${page?.images?.length || 0} ምስሎች፣ ${page?.icons?.length || 0} አዶዎች`
+          : code === 'om'
+          ? `Suuraa ${page?.images?.length || 0}, mallattoo ${page?.icons?.length || 0}`
+          : `${page?.images?.length || 0} images, ${page?.icons?.length || 0} icons`,
     };
   }
 
-  if (/image|picture|photo|figure|icon/i.test(q)) {
+  if (/button|control|action|አዝራር|አዝራሮች|መቆጣጠሪያ|qabduu|qabduuwwan/i.test(q)) {
     return {
-      answer: buildElementDirectorySpeech(page, 'images'),
-      citation: `${page?.images?.length || 0} images, ${page?.icons?.length || 0} icons`,
+      answer: buildElementDirectorySpeech(page, 'buttons', code),
+      citation:
+        code === 'am'
+          ? `${page?.buttons?.length || 0} አዝራሮች`
+          : code === 'om'
+          ? `Qabduu ${page?.buttons?.length || 0}`
+          : `${page?.buttons?.length || 0} buttons`,
     };
   }
 
-  if (/button|control|action/i.test(q)) {
+  if (/link|subpage|menu|pages|አገናኝ|አገናኞች|ገጾች|hidhaa|hidhaawwan/i.test(q)) {
     return {
-      answer: buildElementDirectorySpeech(page, 'buttons'),
-      citation: `${page?.buttons?.length || 0} buttons`,
+      answer: buildElementDirectorySpeech(page, 'links', code),
+      citation:
+        code === 'am'
+          ? `${page?.links?.length || 0} አገናኞች`
+          : code === 'om'
+          ? `Hidhaa ${page?.links?.length || 0}`
+          : `${page?.links?.length || 0} links`,
     };
   }
 
-  if (/link|subpage|menu|pages/i.test(q)) {
+  if (/what is this (?:website|site|page) about|overview|contents|አጠቃላይ|ይህ ገጽ ስለ ምንድን|ibsa waliigalaa|waa'ee maalii/i.test(q)) {
     return {
-      answer: buildElementDirectorySpeech(page, 'links'),
-      citation: `${page?.links?.length || 0} links`,
-    };
-  }
-
-  if (/what is this (?:website|site|page) about|overview|contents|have/i.test(q)) {
-    return {
-      answer: buildElementDirectorySpeech(page, 'overview'),
-      citation: 'Website overview',
+      answer: buildElementDirectorySpeech(page, 'overview', code),
+      citation: code === 'am' ? 'የድረ-ገጹ አጠቃላይ እይታ' : code === 'om' ? 'Ibsa waliigalaa' : 'Website overview',
     };
   }
 
   const qTokens = tokenize(q);
   const paras = (page?.blocks || []).filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list');
   if (paras.length === 0) {
+    if (code === 'am') {
+      return {
+        answer: `በ${page?.title || 'ዚህ ገጽ'} ላይ ዝርዝር ጽሑፍ አልተገኘም። በይነተገናኝ ገጽ ከሆነ ወደ ቀጥታ ድረ-ገጽ እይታ ይቀይሩ።`,
+        citation: 'የንባብ ሁኔታ',
+      };
+    }
+    if (code === 'om') {
+      return {
+        answer: `Fuula ${page?.title || 'kana'} irratti barreeffamni bal'aan hin argamne. Yoo appii socho'aa ta'e gara Weebii Kallattiitti jijjiiri.`,
+        citation: 'Haala dubbisaa',
+      };
+    }
     return {
       answer: `I could not find detailed article text on ${page?.title || 'this page'}. Try switching to Live Web View if it is an interactive app.`,
       citation: 'Reader status',
@@ -202,52 +305,95 @@ export function answerQuestion(page, question) {
       const sTokens = tokenize(sentence);
       let score = 0;
       for (const qt of qTokens) {
+        const prefixLen = hasEthiopic(qt) ? 2 : 4;
         if (sTokens.includes(qt)) score += 2;
-        else if (sTokens.some((st) => st.startsWith(qt.slice(0, 4)) && qt.length >= 4)) score += 1;
+        else if (qt.length >= prefixLen && sTokens.some((st) => st.startsWith(qt.slice(0, prefixLen)))) score += 1;
       }
       if (score > bestScore) {
         bestScore = score;
-        best = { sentence, section: p.sectionTitle || 'Article' };
+        best = { sentence, section: p.sectionTitle || (code === 'am' ? 'ጽሑፍ' : code === 'om' ? 'Barruu' : 'Article') };
       }
     }
   }
 
   if (!best || bestScore === 0) {
-    const fallback = summarizePage(page)[0] || paras[0].text;
+    const fallback = summarizePage(page, code)[0] || paras[0].text;
+    if (code === 'am') {
+      return {
+        answer: `ለ"${q}" ትክክለኛ ተዛማጅ አልተገኘም፣ ሆኖም ዋናው ርዕሰ ጉዳይ እንዲህ ይላል፦ ${fallback}`,
+        citation: 'ቅርብ አውድ',
+      };
+    }
+    if (code === 'om') {
+      return {
+        answer: `"${q}"f deebiin kallattiin hin argamne, garuu matadureen ijoon akkana jedha: ${fallback}`,
+        citation: 'Haala dhiyoo',
+      };
+    }
     return {
       answer: `No exact match for "${q}" was found, but the main topic states: ${fallback}`,
       citation: 'Closest context',
     };
   }
 
+  const fromLabel = code === 'am' ? `ከ ${best.section}` : code === 'om' ? `${best.section} irraa` : `From ${best.section}`;
   return {
     answer: best.sentence,
-    citation: `From ${best.section}`,
+    citation: fromLabel,
   };
 }
 
 /**
  * Generates clear spoken directories of everything analyzed on the current webpage.
  */
-export function buildElementDirectorySpeech(page, kind = 'overview') {
-  if (!page) return 'No webpage is loaded yet.';
+export function buildElementDirectorySpeech(page, kind = 'overview', lang = 'en') {
+  const code = normalizeAppLanguage(lang);
+  if (!page) {
+    if (code === 'am') return 'እስካሁን ምንም ድረ-ገጽ አልተጫነም።';
+    if (code === 'om') return 'Ammatti fuulli weebii homtuu hin fe\'amne.';
+    return 'No webpage is loaded yet.';
+  }
 
   if (kind === 'overview') {
     const ov = page.siteOverview;
     if (ov?.spokenBriefing) return ov.spokenBriefing;
-    return `${page.title}. ${summarizePage(page).join(' ')}`;
+    return `${page.title}. ${summarizePage(page, code).join(' ')}`;
   }
 
   if (kind === 'buttons') {
     const btns = page.buttons || [];
-    if (btns.length === 0) return 'No buttons or interactive controls were found on this page.';
+    if (btns.length === 0) {
+      if (code === 'am') return 'በዚህ ገጽ ላይ ምንም አዝራሮች አልተገኙም።';
+      if (code === 'om') return 'Fuula kana irratti qabduuwwan hin argamne.';
+      return 'No buttons or interactive controls were found on this page.';
+    }
+    if (code === 'am') {
+      const list = btns.slice(0, 15).map((b, i) => `አዝራር ${i + 1}፦ ${b.label}`).join('። ');
+      return `${btns.length} አዝራሮች ተገኝተዋል። ${list}። ለመጫን ጠቅ አድርግ እና የአዝራሩን ስም ወይም ቁጥር ይናገሩ።`;
+    }
+    if (code === 'om') {
+      const list = btns.slice(0, 15).map((b, i) => `Qabduu ${i + 1}: ${b.label}`).join('. ');
+      return `Qabduuwwan ${btns.length} argamaniiru. ${list}. Tuquuf maqaa ykn lakkoofsa qabduu dubbadhu.`;
+    }
     const list = btns.slice(0, 15).map((b, i) => `Button ${i + 1}: ${b.label} in ${b.region}`).join('. ');
     return `Found ${btns.length} buttons. ${list}. Say click followed by a button name or number to activate it.`;
   }
 
   if (kind === 'links') {
     const links = page.links || [];
-    if (links.length === 0) return 'No page links were found on this page.';
+    if (links.length === 0) {
+      if (code === 'am') return 'በዚህ ገጽ ላይ ምንም አገናኞች አልተገኙም።';
+      if (code === 'om') return 'Fuula kana irratti hidhaawwan hin argamne.';
+      return 'No page links were found on this page.';
+    }
+    if (code === 'am') {
+      const list = links.slice(0, 15).map((l, i) => `አገናኝ ${i + 1}፦ ${l.text}`).join('። ');
+      return `${links.length} አገናኞች ተገኝተዋል። ${list}። ለመክፈት ክፈት እና የአገናኙን ርዕስ ወይም ቁጥር ይናገሩ።`;
+    }
+    if (code === 'om') {
+      const list = links.slice(0, 15).map((l, i) => `Hidhaa ${i + 1}: ${l.text}`).join('. ');
+      return `Hidhaawwan ${links.length} argamaniiru. ${list}. Banuuf maqaa ykn lakkoofsa hidhaa dubbadhu.`;
+    }
     const list = links.slice(0, 15).map((l, i) => `Link ${i + 1}: ${l.text}`).join('. ');
     return `Found ${links.length} links. ${list}. Say open followed by any link title or number to open that page.`;
   }
@@ -255,6 +401,28 @@ export function buildElementDirectorySpeech(page, kind = 'overview') {
   if (kind === 'images') {
     const imgs = page.images || [];
     const icons = page.icons || [];
+    if (code === 'am') {
+      const imgText =
+        imgs.length > 0
+          ? imgs.slice(0, 8).map((img, i) => `ምስል ${i + 1}፦ ${img.aiDescription}`).join(' ')
+          : 'ምንም የይዘት ምስሎች አልተገኙም።';
+      const iconText =
+        icons.length > 0
+          ? ` የተገኙ አዶዎች (${icons.length})፦ ${icons.slice(0, 12).map((ic) => `${ic.label}`).join('፣ ')}።`
+          : ' ምንም አዶዎች አልተገኙም።';
+      return `${imgText}${iconText}`;
+    }
+    if (code === 'om') {
+      const imgText =
+        imgs.length > 0
+          ? imgs.slice(0, 8).map((img, i) => `Suuraa ${i + 1}: ${img.aiDescription}`).join(' ')
+          : 'Suuraan qabiyyee hin argamne.';
+      const iconText =
+        icons.length > 0
+          ? ` Mallattoolee argaman (${icons.length}): ${icons.slice(0, 12).map((ic) => `${ic.label}`).join(', ')}.`
+          : ' Mallattoon hin argamne.';
+      return `${imgText}${iconText}`;
+    }
     const imgText =
       imgs.length > 0
         ? imgs.slice(0, 8).map((img, i) => `Image ${i + 1}: ${img.aiDescription}`).join(' ')
@@ -268,10 +436,16 @@ export function buildElementDirectorySpeech(page, kind = 'overview') {
 
   if (kind === 'forms') {
     const forms = page.forms || [];
-    if (forms.length === 0) return 'No search boxes or input forms were found on this page.';
+    if (forms.length === 0) {
+      if (code === 'am') return 'በዚህ ገጽ ላይ የፍለጋ ሳጥኖች ወይም ቅጾች አልተገኙም።';
+      if (code === 'om') return 'Fuula kana irratti saanduqni barbaachaa ykn unkaan hin argamne.';
+      return 'No search boxes or input forms were found on this page.';
+    }
     return forms
       .map((f, i) => {
         const fields = f.inputs.map((inp) => inp.label).join(', ');
+        if (code === 'am') return `ቅጽ ${i + 1}: ${fields}`;
+        if (code === 'om') return `Unka ${i + 1}: ${fields}`;
         return `Form ${i + 1} (${f.isSearch ? 'Search' : 'Input'} in ${f.region}): ${fields}`;
       })
       .join('. ');
@@ -279,16 +453,16 @@ export function buildElementDirectorySpeech(page, kind = 'overview') {
 
   if (kind === 'everything') {
     const parts = [
-      buildElementDirectorySpeech(page, 'overview'),
-      summarizePage(page).join(' '),
-      buildElementDirectorySpeech(page, 'buttons'),
-      buildElementDirectorySpeech(page, 'links'),
-      buildElementDirectorySpeech(page, 'images'),
+      buildElementDirectorySpeech(page, 'overview', code),
+      summarizePage(page, code).join(' '),
+      buildElementDirectorySpeech(page, 'buttons', code),
+      buildElementDirectorySpeech(page, 'links', code),
+      buildElementDirectorySpeech(page, 'images', code),
     ];
     return parts.join(' ');
   }
 
-  return buildElementDirectorySpeech(page, 'overview');
+  return buildElementDirectorySpeech(page, 'overview', code);
 }
 
 function scoreMatch(candidateText, queryText) {
@@ -307,26 +481,26 @@ function scoreMatch(candidateText, queryText) {
 }
 
 /**
- * Matches a spoken target ("open ecology", "open link 2", "click sign in")
+ * Matches a spoken target ("open ecology", "open link 2", "አገናኝ 1", "hidhaa 1")
  * against links, buttons, and headings on the currently opened website.
  */
 export function matchPageElement(page, rawTarget) {
   if (!page || !rawTarget) return null;
   const q = rawTarget.trim().toLowerCase();
 
-  const linkNum = q.match(/^(?:link|page|result|video|post)\s*#?(\d+)$/);
+  const linkNum = q.match(/^(?:link|page|result|video|post|አገናኝ|ሊንክ|ገጽ|ውጤት|ቪዲዮ|hidhaa|fuula|bu'aa|viidiyoo)\s*#?(\d+)$/u);
   if (linkNum) {
     const item = page.links?.[Number(linkNum[1]) - 1];
     if (item) return { kind: 'link', item, score: 100 };
   }
 
-  const btnNum = q.match(/^(?:button|control)\s*#?(\d+)$/);
+  const btnNum = q.match(/^(?:button|control|አዝራር|መቆጣጠሪያ|qabduu)\s*#?(\d+)$/u);
   if (btnNum) {
     const item = page.buttons?.[Number(btnNum[1]) - 1];
     if (item) return { kind: 'button', item, score: 100 };
   }
 
-  const headNum = q.match(/^(?:heading|section)\s*#?(\d+)$/);
+  const headNum = q.match(/^(?:heading|section|ርዕስ|ክፍል|mata duree|kutaa)\s*#?(\d+)$/u);
   if (headNum) {
     const item = page.headings?.[Number(headNum[1]) - 1];
     if (item) return { kind: 'heading', item, score: 100 };
@@ -356,79 +530,201 @@ export function matchPageElement(page, rawTarget) {
 }
 
 /**
- * Voice command NLU parser for hands-free browser control.
+ * Multilingual Voice Command NLU parser for hands-free browser control.
+ * Supports English, Amharic (አማርኛ), and Afaan Oromo (Afaan Oromoo).
  */
 export function parseVoiceCommand(transcript) {
   const raw = (transcript || '').trim();
-  const text = raw.toLowerCase().replace(/[.!?]+$/g, '').trim();
+  const text = normalizeVoiceText(raw);
 
   if (!text) return { intent: 'unknown', raw };
 
-  if (/^(go back|back|previous page)$/.test(text)) return { intent: 'back' };
-  if (/^(go forward|forward|next page)$/.test(text)) return { intent: 'forward' };
-  if (/^(reload|refresh|reload page|refresh page)$/.test(text)) return { intent: 'reload' };
-  if (/^(go home|home|open home|start page)$/.test(text)) return { intent: 'navigate', target: 'navi://home' };
+  // Language switching (works in any active language)
+  if (
+    /^(?:(?:switch|change)(?: language)? to |use |set language(?: to)? )?(?:amharic|amharic language)$/.test(text) ||
+    /^(?:(?:ቋንቋ(?:ውን)? )?(?:ወደ )?አማርኛ(?: ቀይር| ተናገር| አድርግ)?|አማርኛ ቋንቋ)$/.test(text) ||
+    /^(?:(?:afaan )?(?:gara )?amaariffa(?:atti|tti)?(?: jijjiiri| fayyadami)?|amaariffa)$/.test(text)
+  ) {
+    return { intent: 'switch_language', language: 'am' };
+  }
+  if (
+    /^(?:(?:switch|change)(?: language)? to |use |set language(?: to)? )?(?:afaan oromo|afaan oromoo|oromo|oromo language|oromiffa)$/.test(text) ||
+    /^(?:(?:ቋንቋ(?:ውን)? )?(?:ወደ )?(?:አፋን )?ኦሮም(?:ኛ|ኛ ቋንቋ|ኛ ቀይር|ኛ ተናገር|ኦ|ኦ ቀይር))$/.test(text) ||
+    /^(?:(?:gara )?afaan oromoo?(?:tti)?(?: jijjiiri| fayyadami)?|oromiffa)$/.test(text)
+  ) {
+    return { intent: 'switch_language', language: 'om' };
+  }
+  if (
+    /^(?:(?:switch|change)(?: language)? to |use |set language(?: to)? )?(?:english|english language)$/.test(text) ||
+    /^(?:(?:ቋንቋ(?:ውን)? )?(?:ወደ )?እንግሊዝኛ(?: ቀይር| ተናገር| አድርግ)?)$/.test(text) ||
+    /^(?:(?:afaan )?(?:gara )?ingiliffa(?:atti|tti)?(?: jijjiiri| fayyadami)?|ingiliffa)$/.test(text)
+  ) {
+    return { intent: 'switch_language', language: 'en' };
+  }
 
-  if (/^(new tab|open new tab|create tab)$/.test(text)) return { intent: 'new_tab' };
-  if (/^(close tab|close this tab)$/.test(text)) return { intent: 'close_tab' };
-  if (/^(next tab|switch tab)$/.test(text)) return { intent: 'next_tab' };
-  const tabNumMatch = text.match(/^(?:switch to |open )?tab (\d+)$/);
-  if (tabNumMatch) return { intent: 'switch_tab', index: Number(tabNumMatch[1]) - 1 };
+  // Navigation history & home
+  if (/^(go back|back|previous page|ወደ ኋላ|ተመለስ|ቀዳሚ ገጽ|duubatti|duubatti deebi'i|fuula darbe)$/.test(text)) {
+    return { intent: 'back' };
+  }
+  if (/^(go forward|forward|next page|ወደ ፊት|ቀጣይ ገጽ|fuulduratti|fuulduratti deemi|fuula itti aanu)$/.test(text)) {
+    return { intent: 'forward' };
+  }
+  if (/^(reload|refresh|reload page|refresh page|አድስ|ገጹን አድስ|haaromsi|fuula haaromsi)$/.test(text)) {
+    return { intent: 'reload' };
+  }
+  if (/^(go home|home|open home|start page|መነሻ|ወደ መነሻ|መነሻ ገጽ|መነሻ ክፈት|fuula jalqabaa|mana|gara manaatti)$/.test(text)) {
+    return { intent: 'navigate', target: 'navi://home' };
+  }
 
-  if (/^(read|read page|play|start reading|resume|resume reading)$/.test(text)) return { intent: 'speech_play' };
-  if (/^(pause|pause reading)$/.test(text)) return { intent: 'speech_pause' };
-  if (/^(stop|stop reading|be quiet|mute speech)$/.test(text)) return { intent: 'speech_stop' };
-  if (/^(faster|speed up|increase speed)$/.test(text)) return { intent: 'speech_faster' };
-  if (/^(slower|slow down|decrease speed)$/.test(text)) return { intent: 'speech_slower' };
+  // Tabs
+  if (/^(new tab|open new tab|create tab|አዲስ ትር|አዲስ ትር ክፈት|taba haaraa|taba haaraa bani)$/.test(text)) {
+    return { intent: 'new_tab' };
+  }
+  if (/^(close tab|close this tab|ትር ዝጋ|ይህን ትር ዝጋ|taba cufi|taba kana cufi)$/.test(text)) {
+    return { intent: 'close_tab' };
+  }
+  if (/^(next tab|switch tab|ቀጣይ ትር|ትር ቀይር|taba itti aanu|taba jijjiiri)$/.test(text)) {
+    return { intent: 'next_tab' };
+  }
+  const tabNumMatch = text.match(/^(?:(?:switch to |open )?tab|(?:ወደ )?ትር|taba)\s+(\S+)$/);
+  if (tabNumMatch) {
+    const idx = parseLocalizedNumber(tabNumMatch[1]);
+    if (!Number.isNaN(idx) && idx >= 1) {
+      return { intent: 'switch_tab', index: idx - 1 };
+    }
+  }
 
-  if (/^(next paragraph|skip paragraph|next)$/.test(text)) return { intent: 'next_paragraph' };
-  if (/^(previous paragraph|prev paragraph|last paragraph)$/.test(text)) return { intent: 'prev_paragraph' };
-  if (/^(next heading|jump to next heading|skip heading)$/.test(text)) return { intent: 'next_heading' };
-  if (/^(previous heading|prev heading)$/.test(text)) return { intent: 'prev_heading' };
+  // Speech playback & speed
+  if (/^(read|read page|play|start reading|resume|resume reading|አንብብ|ገጹን አንብብ|ንባብ ጀምር|ንባብ ቀጥል|dubbisi|fuula dubbisi|dubbisuu jalqabi|dubbisuu itti fufi)$/.test(text)) {
+    return { intent: 'speech_play' };
+  }
+  if (/^(pause|pause reading|ንባብ አቁም|ለጊዜው አቁም|dubbisuu dhaabi|boqochiisi)$/.test(text)) {
+    return { intent: 'speech_pause' };
+  }
+  if (/^(stop|stop reading|be quiet|mute speech|አቁም|ንባብ ዝጋ|ዝም በል|dhaabi|callisi|sagalee dhaabi)$/.test(text)) {
+    return { intent: 'speech_stop' };
+  }
+  if (/^(faster|speed up|increase speed|ፍጠን|ፍጥነት ጨምር|በፍጥነት አንብብ|ariifadhu|saffisa dabali)$/.test(text)) {
+    return { intent: 'speech_faster' };
+  }
+  if (/^(slower|slow down|decrease speed|ቀንስ|ፍጥነት ቀንስ|በዝግታ አንብብ|suuta jedhi|saffisa hir'isi)$/.test(text)) {
+    return { intent: 'speech_slower' };
+  }
 
-  if (/^(summarize|summarize page|read summary|summary)$/.test(text)) return { intent: 'ai_summarize' };
-  if (/^(explain|explain simply|simplify|simplify page)$/.test(text)) return { intent: 'ai_explain' };
-  if (/^(list headings|headings|outline|read headings)$/.test(text)) return { intent: 'ai_headings' };
-  if (/^(key terms|terms|vocabulary)$/.test(text)) return { intent: 'ai_terms' };
-  if (/^(?:describe images?|read images?|image description|read icons?|describe icons?|(?:read |describe )?images and icons)$/.test(text)) {
+  // Paragraph & heading navigation
+  if (/^(next paragraph|skip paragraph|next|ቀጣይ አንቀጽ|ቀጣይ|keewwata itti aanu|kan itti aanu)$/.test(text)) {
+    return { intent: 'next_paragraph' };
+  }
+  if (/^(previous paragraph|prev paragraph|last paragraph|ቀዳሚ አንቀጽ|ያለፈው አንቀጽ|keewwata darbe|keewwata duubaa)$/.test(text)) {
+    return { intent: 'prev_paragraph' };
+  }
+  if (/^(next heading|jump to next heading|skip heading|ቀጣይ ርዕስ|ወደ ቀጣይ ርዕስ|mata duree itti aanu)$/.test(text)) {
+    return { intent: 'next_heading' };
+  }
+  if (/^(previous heading|prev heading|ቀዳሚ ርዕስ|ያለፈው ርዕስ|mata duree darbe)$/.test(text)) {
+    return { intent: 'prev_heading' };
+  }
+
+  // AI Assistant intents
+  if (/^(summarize|summarize page|read summary|summary|አጠቃልል|ገጹን አጠቃልል|ማጠቃለያ|ማጠቃለያ አንብብ|cuunfi|fuula cuunfi|cuunfaa dubbisi)$/.test(text)) {
+    return { intent: 'ai_summarize' };
+  }
+  if (/^(explain|explain simply|simplify|simplify page|አብራራ|በቀላሉ አብራራ|አቅልል|ibsi|salphaatti ibsi)$/.test(text)) {
+    return { intent: 'ai_explain' };
+  }
+  if (/^(list headings|headings|outline|read headings|ርዕሶችን ዘርዝር|ርዕሶች|ርዕሶችን አንብብ|mata dureewwan tarreessi|mata dureewwan dubbisi)$/.test(text)) {
+    return { intent: 'ai_headings' };
+  }
+  if (/^(key terms|terms|vocabulary|ቁልፍ ቃላት|ቃላት|jechoota ijoo|jechoota)$/.test(text)) {
+    return { intent: 'ai_terms' };
+  }
+  if (
+    /^(?:describe images?|read images?|image description|read icons?|describe icons?|(?:read |describe )?images and icons)$/.test(text) ||
+    /^(?:ምስሎችን ግለጽ|ምስሎችን አንብብ|የምስል መግለጫ|አዶዎችን አንብብ|ምስሎችን እና አዶዎችን አንብብ)$/.test(text) ||
+    /^(?:suuraawwan ibsi|suuraawwan dubbisi|ibsa suuraa|mallattoolee dubbisi|suuraa fi mallattoolee dubbisi)$/.test(text)
+  ) {
     return { intent: 'describe_images' };
   }
-  if (/^(read buttons|list buttons|what buttons|buttons)$/.test(text)) return { intent: 'read_buttons' };
-  if (/^(read links|list links|list pages|read pages|links)$/.test(text)) return { intent: 'read_links' };
-  if (/^(read forms|list forms|forms)$/.test(text)) return { intent: 'read_forms' };
-  if (/^(read overview|overview|what is this website about|what is this site about|describe website|site overview)$/.test(text)) {
+  if (/^(read buttons|list buttons|what buttons|buttons|አዝራሮችን አንብብ|አዝራሮችን ዘርዝር|አዝራሮች|qabduuwwan dubbisi|qabduuwwan tarreessi)$/.test(text)) {
+    return { intent: 'read_buttons' };
+  }
+  if (/^(read links|list links|list pages|read pages|links|አገናኞችን አንብብ|አገናኞችን ዘርዝር|አገናኞች|hidhaawwan dubbisi|hidhaawwan tarreessi)$/.test(text)) {
+    return { intent: 'read_links' };
+  }
+  if (/^(read forms|list forms|forms|ቅጾችን አንብብ|ቅጾችን ዘርዝር|ቅጾች|unkaalee dubbisi|unkaalee tarreessi)$/.test(text)) {
+    return { intent: 'read_forms' };
+  }
+  if (
+    /^(read overview|overview|what is this website about|what is this site about|describe website|site overview)$/.test(text) ||
+    /^(አጠቃላይ እይታ|አጠቃላይ እይታ አንብብ|ድረ-ገጹን ግለጽ|ይህ ድረ-ገጽ ስለ ምንድን ነው)$/.test(text) ||
+    /^(ibsa waliigalaa|ibsa waliigalaa dubbisi|weebsaayitii ibsi|weebsaayitiin kun waa'ee maaliiti)$/.test(text)
+  ) {
     return { intent: 'read_overview' };
   }
-  if (/^(read everything|read all|full briefing)$/.test(text)) return { intent: 'read_everything' };
+  if (/^(read everything|read all|full briefing|ሁሉንም አንብብ|ሙሉ መግለጫ|hunda dubbisi|ibsa guutuu)$/.test(text)) {
+    return { intent: 'read_everything' };
+  }
 
-  const siteSearchMatch = text.match(/^(?:search (?:this )?(?:site|website|page) for)\s+(.+)$/);
+  const siteSearchMatch = text.match(/^(?:search (?:this )?(?:site|website|page) for|በዚህ ድረ-ገጽ ውስጥ ፈልግ|weebsaayitii kana keessatti barbaadi)\s+(.+)$/);
   if (siteSearchMatch) {
     return { intent: 'site_search', query: siteSearchMatch[1].trim() };
   }
 
-  if (/^(dark mode|high contrast dark|night mode)$/.test(text)) return { intent: 'theme_dark' };
-  if (/^(light mode|day mode)$/.test(text)) return { intent: 'theme_light' };
-  if (/^(reader view|accessible view)$/.test(text)) return { intent: 'view_reader' };
-  if (/^(live view|web view|full page|browser view)$/.test(text)) return { intent: 'view_live' };
-  if (/^(split view)$/.test(text)) return { intent: 'view_split' };
-  if (/^(zoom in|larger text|bigger text)$/.test(text)) return { intent: 'zoom_in' };
-  if (/^(zoom out|smaller text)$/.test(text)) return { intent: 'zoom_out' };
-  if (/^(bookmark|bookmark page|save page)$/.test(text)) return { intent: 'bookmark_add' };
-  if (/^(open settings|settings|accessibility settings|voice settings)$/.test(text)) return { intent: 'open_settings' };
-  if (/^(?:open (?:the )?)?(?:guide|help|keyboard guide|voice guide|keyboard shortcuts|navigation guide|voice commands)$/.test(text)) {
+  // Theme, view, zoom, bookmark, settings, guide
+  if (/^(dark mode|high contrast dark|night mode|ጨለማ ሁነታ|የጨለማ ገጽታ|haala dukkanaa|halluu dukkanaa)$/.test(text)) {
+    return { intent: 'theme_dark' };
+  }
+  if (/^(light mode|day mode|ብርሃን ሁነታ|የብርሃን ገጽታ|haala ifaa|halluu ifaa)$/.test(text)) {
+    return { intent: 'theme_light' };
+  }
+  if (/^(reader view|accessible view|የንባብ እይታ|dubbisaa|mul'ata dubbisaa)$/.test(text)) {
+    return { intent: 'view_reader' };
+  }
+  if (/^(live view|web view|full page|browser view|ቀጥታ እይታ|ቀጥታ ድረ-ገጽ|weebii kallattii|mul'ata kallattii)$/.test(text)) {
+    return { intent: 'view_live' };
+  }
+  if (/^(split view|የተከፈለ እይታ|kallattii lamaan|mul'ata qoodame)$/.test(text)) {
+    return { intent: 'view_split' };
+  }
+  if (/^(zoom in|larger text|bigger text|አጉላ|ጽሑፍ አሳድግ|guddisi|barreeffama guddisi)$/.test(text)) {
+    return { intent: 'zoom_in' };
+  }
+  if (/^(zoom out|smaller text|አሳንስ|ጽሑፍ አሳንስ|xiqqeessi|barreeffama xiqqeessi)$/.test(text)) {
+    return { intent: 'zoom_out' };
+  }
+  if (/^(bookmark|bookmark page|save page|ዕልባት|ገጹን አስቀምጥ|mallatteessi|fuula olkaa'i)$/.test(text)) {
+    return { intent: 'bookmark_add' };
+  }
+  if (/^(open settings|settings|accessibility settings|voice settings|ቅንብሮች|ቅንብሮችን ክፈት|qindaa'ina|qindaa'ina bani)$/.test(text)) {
+    return { intent: 'open_settings' };
+  }
+  if (
+    /^(?:open (?:the )?)?(?:guide|help|keyboard guide|voice guide|keyboard shortcuts|navigation guide|voice commands)$/.test(text) ||
+    /^(?:መመሪያ|መመሪያ ክፈት|እገዛ|የድምፅ መመሪያ)$/.test(text) ||
+    /^(?:qajeelfama|qajeelfama bani|gargaarsa)$/.test(text)
+  ) {
     return { intent: 'open_guide' };
   }
 
-  if (/^(?:open (?:a )?(?:file|pdf|book|powerpoint|ppt|document|slides|offline exam)|browse files?)$/.test(text)) {
+  // Files & Exams
+  if (
+    /^(?:open (?:a )?(?:file|pdf|book|powerpoint|ppt|document|slides|offline exam)|browse files?)$/.test(text) ||
+    /^(?:ፋይል ክፈት|መጽሐፍ ክፈት|pdf ክፈት|ስላይድ ክፈት)$/.test(text) ||
+    /^(?:faayilii bani|kitaaba bani|pdf bani|islaayidii bani)$/.test(text)
+  ) {
     return { intent: 'open_local_file' };
   }
-  if (/^(?:start exam|begin exam|take exam|exam mode|open exam mode)$/.test(text)) {
+  if (
+    /^(?:start exam|begin exam|take exam|exam mode|open exam mode)$/.test(text) ||
+    /^(?:ፈተና ጀምር|ፈተና ክፈት|የፈተና ሁነታ)$/.test(text) ||
+    /^(?:qormaata jalqabi|qormaata bani|haala qormaataa)$/.test(text)
+  ) {
     return { intent: 'exam_start' };
   }
-  if (/^(?:practice exam|open practice exam)$/.test(text)) {
+  if (/^(?:practice exam|open practice exam|ልምምድ ፈተና|የልምምድ ፈተና|qormaata shaakalaa|qormaata shaakalaa bani)$/.test(text)) {
     return { intent: 'navigate', target: 'navi://exam-practice' };
   }
-  if (/^(?:quiz me|study quiz|generate quiz|practice quiz|test me)$/.test(text)) {
+  if (/^(?:quiz me|study quiz|generate quiz|practice quiz|test me|ፈትነኝ|ጥያቄ አዘጋጅ|na qori|gaaffii qopheessi)$/.test(text)) {
     return { intent: 'study_quiz' };
   }
 
@@ -462,16 +758,16 @@ export function parseVoiceCommand(transcript) {
   }
 
   // Video & Social Playback, Speed, Seek Timers, Sleep Timers
-  if (/^(?:play video|resume video|start video)$/.test(text)) return { intent: 'media_action', action: 'play' };
-  if (/^(?:pause video|stop video)$/.test(text)) return { intent: 'media_action', action: 'pause' };
-  if (/^(?:mute video|mute audio)$/.test(text)) return { intent: 'media_action', action: 'mute' };
-  if (/^(?:unmute video|unmute audio)$/.test(text)) return { intent: 'media_action', action: 'unmute' };
-  if (/^(?:volume up|louder|increase volume)$/.test(text)) return { intent: 'media_action', action: 'volume_up' };
-  if (/^(?:volume down|quieter|decrease volume)$/.test(text)) return { intent: 'media_action', action: 'volume_down' };
+  if (/^(?:play video|resume video|start video|ቪዲዮ አጫውት|viidiyoo taphachiisi)$/.test(text)) return { intent: 'media_action', action: 'play' };
+  if (/^(?:pause video|stop video|ቪዲዮ አቁም|viidiyoo dhaabi)$/.test(text)) return { intent: 'media_action', action: 'pause' };
+  if (/^(?:mute video|mute audio|ድምፅ ዝጋ|sagalee cufi)$/.test(text)) return { intent: 'media_action', action: 'mute' };
+  if (/^(?:unmute video|unmute audio|ድምፅ ክፈት|sagalee bani)$/.test(text)) return { intent: 'media_action', action: 'unmute' };
+  if (/^(?:volume up|louder|increase volume|ድምፅ ጨምር|sagalee ol kaasi)$/.test(text)) return { intent: 'media_action', action: 'volume_up' };
+  if (/^(?:volume down|quieter|decrease volume|ድምፅ ቀንስ|sagalee gadi buusi)$/.test(text)) return { intent: 'media_action', action: 'volume_down' };
   if (/^(?:turn on captions|captions|subtitles|toggle captions)$/.test(text)) return { intent: 'media_action', action: 'captions' };
-  if (/^(?:next video|next post|next reel|next tiktok)$/.test(text)) return { intent: 'media_action', action: 'next' };
-  if (/^(?:previous post|prev post|previous video)$/.test(text)) return { intent: 'media_action', action: 'prev' };
-  if (/^(?:like video|like post|like this)$/.test(text)) return { intent: 'media_action', action: 'like' };
+  if (/^(?:next video|next post|next reel|next tiktok|ቀጣይ ቪዲዮ|viidiyoo itti aanu)$/.test(text)) return { intent: 'media_action', action: 'next' };
+  if (/^(?:previous post|prev post|previous video|ቀዳሚ ቪዲዮ|viidiyoo darbe)$/.test(text)) return { intent: 'media_action', action: 'prev' };
+  if (/^(?:like video|like post|like this|ውደድ|jaalladhu)$/.test(text)) return { intent: 'media_action', action: 'like' };
   if (/^(?:sync feed|refresh feed|read posts|read feed)$/.test(text)) return { intent: 'media_sync_feed' };
 
   if (/^(?:faster video|speed up video|video faster)$/.test(text)) return { intent: 'media_speed', delta: 0.25 };
@@ -520,16 +816,23 @@ export function parseVoiceCommand(transcript) {
     const mult = u.startsWith('h') ? 3600 : u.startsWith('m') ? 60 : 1;
     return { intent: 'sleep_timer_set', seconds: n * mult };
   }
-  if (/^(?:cancel timer|stop timer|clear timer|cancel sleep timer)$/.test(text)) {
+  if (/^(?:cancel timer|stop timer|clear timer|cancel sleep timer|ሰዓት ቆጣሪ ሰርዝ|sa'aatii haqi)$/.test(text)) {
     return { intent: 'sleep_timer_cancel' };
   }
   if (/^(?:check timer|timer status|how much timer left)$/.test(text)) {
     return { intent: 'sleep_timer_status' };
   }
 
-  if (/^(?:use |switch to )?male voice$/.test(text)) return { intent: 'voice_gender', gender: 'male' };
-  if (/^(?:use |switch to )?female voice$/.test(text)) return { intent: 'voice_gender', gender: 'female' };
-  if (/^(?:use |switch to )?(?:any|default) voice$/.test(text)) return { intent: 'voice_gender', gender: 'any' };
+  // Voice gender & accent
+  if (/^(?:use |switch to )?male voice$|^(?:የወንድ ድምፅ|ወንድ ድምፅ)$|^(?:sagalee dhiiraa)$/.test(text)) {
+    return { intent: 'voice_gender', gender: 'male' };
+  }
+  if (/^(?:use |switch to )?female voice$|^(?:የሴት ድምፅ|ሴት ድምፅ)$|^(?:sagalee dubartii)$/.test(text)) {
+    return { intent: 'voice_gender', gender: 'female' };
+  }
+  if (/^(?:use |switch to )?(?:any|default) voice$/.test(text)) {
+    return { intent: 'voice_gender', gender: 'any' };
+  }
 
   if (/^(?:use |switch to )?(?:british|uk) accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-GB' };
   if (/^(?:use |switch to )?(?:american|us) accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-US' };
@@ -537,12 +840,16 @@ export function parseVoiceCommand(transcript) {
   if (/^(?:use |switch to )?indian accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-IN' };
   if (/^(?:use |switch to )?canadian accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-CA' };
   if (/^(?:use |switch to )?irish accent$/.test(text)) return { intent: 'voice_accent', accent: 'en-IE' };
+  if (/^(?:use |switch to )?amharic (?:accent|voice)$/.test(text)) return { intent: 'voice_accent', accent: 'am-ET' };
+  if (/^(?:use |switch to )?(?:afaan )?oromo (?:accent|voice)$/.test(text)) return { intent: 'voice_accent', accent: 'om-ET' };
 
-  const askMatch = text.match(/^(?:ask|question|explain why|what is|how does|who is)\s+(.+)$/);
+  // Questions to AI
+  const askMatch = text.match(/^(?:ask|question|explain why|what is|how does|who is|ጠይቅ|ጥያቄ|ምንድን ነው|እንዴት|gaafadhu|gaaffii|maali|akkam)\s+(.+)$/);
   if (askMatch) {
     return { intent: 'ai_ask', question: raw };
   }
 
+  // English navigation / open on page
   const navMatch = text.match(/^(?:go to|open|navigate to|visit|click|press|select)\s+(.+)$/);
   if (navMatch) {
     const target = navMatch[1].trim();
@@ -556,9 +863,46 @@ export function parseVoiceCommand(transcript) {
     return { intent: 'open_on_page', target };
   }
 
+  // Amharic navigation: "ወደ X ሂድ" / "X ክፈት" / "X ተጫን"
+  const amNavGo = text.match(/^ወደ\s+(.+?)(?:\s+(?:ሂድ|ክፈት))?$/);
+  if (amNavGo) {
+    const target = amNavGo[1].trim();
+    const looksLikeDomain = /^https?:\/\//i.test(target) || /^navi:\/\//i.test(target) || (!/\s/.test(target) && /\.[a-z]{2,}$/i.test(target));
+    return looksLikeDomain ? { intent: 'navigate', target } : { intent: 'open_on_page', target };
+  }
+  const amNavOpen = text.match(/^(.+?)\s+(?:ክፈት|ተጫን|ምረጥ)$/);
+  if (amNavOpen) {
+    const target = amNavOpen[1].trim();
+    const looksLikeDomain = /^https?:\/\//i.test(target) || /^navi:\/\//i.test(target) || (!/\s/.test(target) && /\.[a-z]{2,}$/i.test(target));
+    return looksLikeDomain ? { intent: 'navigate', target } : { intent: 'open_on_page', target };
+  }
+
+  // Afaan Oromo navigation: "gara X deemi" / "X bani" / "X tuqi"
+  const omNavGo = text.match(/^gara\s+(.+?)(?:\s+(?:deemi|bani))?$/);
+  if (omNavGo) {
+    const target = omNavGo[1].trim();
+    const looksLikeDomain = /^https?:\/\//i.test(target) || /^navi:\/\//i.test(target) || (!/\s/.test(target) && /\.[a-z]{2,}$/i.test(target));
+    return looksLikeDomain ? { intent: 'navigate', target } : { intent: 'open_on_page', target };
+  }
+  const omNavOpen = text.match(/^(.+?)\s+(?:bani|tuqi|filadhu)$/);
+  if (omNavOpen) {
+    const target = omNavOpen[1].trim();
+    const looksLikeDomain = /^https?:\/\//i.test(target) || /^navi:\/\//i.test(target) || (!/\s/.test(target) && /\.[a-z]{2,}$/i.test(target));
+    return looksLikeDomain ? { intent: 'navigate', target } : { intent: 'open_on_page', target };
+  }
+
+  // Web search (English, Amharic, Afaan Oromo)
   const searchMatch = text.match(/^(?:search|search for|look up|find)\s+(.+)$/);
   if (searchMatch) {
     return { intent: 'navigate', target: searchMatch[1].trim() };
+  }
+  const amSearchMatch = text.match(/^(.+?)\s+ፈልግ$/);
+  if (amSearchMatch) {
+    return { intent: 'navigate', target: amSearchMatch[1].trim() };
+  }
+  const omSearchMatch = text.match(/^(.+?)\s+barbaadi$/);
+  if (omSearchMatch) {
+    return { intent: 'navigate', target: omSearchMatch[1].trim() };
   }
 
   // Fallback: treat multi-word spoken phrase as an AI question about the page

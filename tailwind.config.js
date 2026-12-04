@@ -92,12 +92,12 @@ export default {
         'page-margin': '24px',
       },
       fontFamily: {
-        display: ['"Work Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        headline: ['"Work Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        title: ['"Work Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        body: ['"Source Sans 3"', 'system-ui', '-apple-system', 'sans-serif'],
-        label: ['"Work Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"Source Code Pro"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+        display: ['"Work Sans"', '"Noto Sans Ethiopic"', 'system-ui', '-apple-system', 'sans-serif'],
+        headline: ['"Work Sans"', '"Noto Sans Ethiopic"', 'system-ui', '-apple-system', 'sans-serif'],
+        title: ['"Work Sans"', '"Noto Sans Ethiopic"', 'system-ui', '-apple-system', 'sans-serif'],
+        body: ['"Source Sans 3"', '"Noto Sans Ethiopic"', 'system-ui', '-apple-system', 'sans-serif'],
+        label: ['"Work Sans"', '"Noto Sans Ethiopic"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"Source Code Pro"', '"Noto Sans Ethiopic"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       fontSize: {
         'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.5px', fontWeight: '700' }],

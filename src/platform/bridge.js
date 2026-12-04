@@ -29,12 +29,12 @@ export const platformBridge = {
     return detectRuntime() === 'capacitor';
   },
 
-  async fetchPage(url) {
+  async fetchPage(url, lang = 'en') {
     const cleanUrl = stripTrackingParams(url);
 
     // 1. Electron Desktop: fetch & extract in main process (Node + Readability + linkedom)
     if (this.isDesktopElectron) {
-      return window.naviNative.fetchPage(cleanUrl);
+      return window.naviNative.fetchPage(cleanUrl, lang);
     }
 
     // 2. Capacitor Mobile: native HTTP plugin bypasses CORS, parse with browser DOMParser
@@ -55,7 +55,7 @@ export const platformBridge = {
 
     // 3. Companion HTTP server (/api/fetch) when served by server/index.js or Vite dev proxy
     try {
-      const apiRes = await fetch(`/api/fetch?url=${encodeURIComponent(cleanUrl)}`);
+      const apiRes = await fetch(`/api/fetch?url=${encodeURIComponent(cleanUrl)}&lang=${encodeURIComponent(lang)}`);
       if (apiRes.ok) {
         return await apiRes.json();
       }
@@ -77,14 +77,20 @@ export const platformBridge = {
     }
   },
 
-  async searchWeb(query) {
+  async searchWeb(query, lang = 'en') {
     if (this.isDesktopElectron) {
-      return window.naviNative.searchWeb(query);
+      return window.naviNative.searchWeb(query, lang);
     }
+
+    const wikiHost = /[\u1200-\u137F]/.test(query) || lang === 'am'
+      ? 'am.wikipedia.org'
+      : lang === 'om'
+      ? 'om.wikipedia.org'
+      : 'en.wikipedia.org';
 
     if (this.isMobileCapacitor) {
       try {
-        const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=8&namespace=0&format=json`;
+        const wikiUrl = `https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=8&namespace=0&format=json`;
         const res = await fetch(wikiUrl);
         const data = await res.json();
         const titles = data[1] || [];
@@ -105,14 +111,14 @@ export const platformBridge = {
     }
 
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&lang=${encodeURIComponent(lang)}`);
       if (res.ok) return await res.json();
     } catch {
       // Fallback to Wikipedia JSONP/CORS OpenSearch
     }
 
     try {
-      const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=8&namespace=0&format=json&origin=*`;
+      const wikiUrl = `https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=8&namespace=0&format=json&origin=*`;
       const res = await fetch(wikiUrl);
       const data = await res.json();
       const titles = data[1] || [];
@@ -132,15 +138,15 @@ export const platformBridge = {
     }
   },
 
-  async searchSocial(platform, query) {
+  async searchSocial(platform, query, lang = 'en') {
     if (this.isDesktopElectron) {
-      return window.naviNative.searchSocial(platform, query);
+      return window.naviNative.searchSocial(platform, query, lang);
     }
 
     if (!this.isMobileCapacitor) {
       try {
         const res = await fetch(
-          `/api/search-social?platform=${encodeURIComponent(platform)}&q=${encodeURIComponent(query)}`
+          `/api/search-social?platform=${encodeURIComponent(platform)}&q=${encodeURIComponent(query)}&lang=${encodeURIComponent(lang)}`
         );
         if (res.ok) return await res.json();
       } catch {
@@ -158,24 +164,44 @@ export const platformBridge = {
         : platform === 'x'
         ? 'site:x.com'
         : '';
-    return this.searchWeb(`${sitePrefix} ${query}`.trim());
+    return this.searchWeb(`${sitePrefix} ${query}`.trim(), lang);
+  },
+
+  async getAiDefaults() {
+    if (this.isDesktopElectron && window.naviNative.getAiDefaults) {
+      try {
+        return await window.naviNative.getAiDefaults();
+      } catch {
+        return null;
+      }
+    }
+    if (!this.isMobileCapacitor) {
+      try {
+        const res = await fetch('/api/ai-defaults');
+        if (res.ok) return await res.json();
+      } catch {
+        // ignore if standalone static hosting without companion server
+      }
+    }
+    return null;
   },
 
   async askAI({ page, question, mode = 'qa', settings = {}, activeParagraphText = '' }) {
     const provider = settings.aiProvider || 'local';
+    const lang = settings.language || 'en';
 
-    if (provider !== 'local' && this.isDesktopElectron) {
+    if (provider !== 'local') {
       const context = (page?.blocks || [])
         .filter((b) => b.text)
         .map((b) => b.text)
         .join('\n\n');
       const promptMap = {
         summary: 'Summarize this webpage in 3 concise bullet points suitable for speech.',
-        explain: 'Explain the main idea of this webpage in simple, plain English.',
+        explain: 'Explain the main idea of this webpage in simple, plain language.',
         terms: 'List 4 to 5 key terms from this page with short definitions.',
         qa: question,
       };
-      const result = await window.naviNative.askExternalAI({
+      const payload = {
         provider,
         apiKey: settings.aiApiKey,
         endpoint: settings.aiEndpoint,
@@ -183,23 +209,45 @@ export const platformBridge = {
         pageTitle: page?.title || 'Webpage',
         pageContext: context,
         question: promptMap[mode] || question,
-      });
-      if (result.ok) {
-        return { answer: result.answer, citation: `Navi AI (${provider})` };
+        language: lang,
+      };
+
+      if (this.isDesktopElectron) {
+        const result = await window.naviNative.askExternalAI(payload);
+        if (result?.ok) {
+          return { answer: result.answer, citation: `Navi AI (${provider})` };
+        }
+      } else if (!this.isMobileCapacitor) {
+        try {
+          const res = await fetch('/api/ask-ai', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const result = await res.json();
+          if (res.ok && result?.ok) {
+            return { answer: result.answer, citation: `Navi AI (${provider})` };
+          }
+        } catch {
+          // Fall back to local AI cleanly
+        }
       }
     }
 
     // Local on-device intelligent AI engine (default & fallback)
     if (mode === 'summary') {
-      return { answer: summarizePage(page).join(' '), citation: 'Local On-Device Summary' };
+      const citation = lang === 'am' ? 'በመሣሪያ ላይ ያለ ማጠቃለያ' : lang === 'om' ? 'Cuunfaa meeshaa irraa' : 'Local On-Device Summary';
+      return { answer: summarizePage(page, lang).join(' '), citation };
     }
     if (mode === 'explain') {
-      return { answer: explainSimply(page, activeParagraphText), citation: 'Plain-English Guide' };
+      const citation = lang === 'am' ? 'ቀላል ማብራሪያ' : lang === 'om' ? 'Ibsa Salphaa' : 'Plain-Language Guide';
+      return { answer: explainSimply(page, activeParagraphText, lang), citation };
     }
     if (mode === 'terms') {
-      return { answer: extractKeyTerms(page), citation: 'Extracted Key Terms' };
+      const citation = lang === 'am' ? 'ቁልፍ ቃላት' : lang === 'om' ? 'Jechoota Ijoo' : 'Extracted Key Terms';
+      return { answer: extractKeyTerms(page, lang), citation };
     }
-    return answerQuestion(page, question);
+    return answerQuestion(page, question, lang);
   },
 
   async loadState() {

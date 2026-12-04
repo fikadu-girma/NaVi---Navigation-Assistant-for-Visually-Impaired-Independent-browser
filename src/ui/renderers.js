@@ -1,4 +1,5 @@
-import { NAVIGATION_GUIDE_SECTIONS, QUICK_SITES } from '../../shared/default-pages.js';
+import { getNavigationGuideSections, getQuickSites } from '../../shared/default-pages.js';
+import { getLanguageMeta, normalizeAppLanguage, SUPPORTED_LANGUAGES, t } from '../../shared/i18n.js';
 import {
   describeResolvedVoice,
   filterVoicesByPreferences,
@@ -18,7 +19,7 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-export function buildVoiceOptionsMarkup(voices = [], { accent = 'auto', gender = 'any', selectedURI = '' } = {}) {
+export function buildVoiceOptionsMarkup(voices = [], { accent = 'auto', gender = 'any', selectedURI = '', lang = 'en' } = {}) {
   let voicePool = filterVoicesByPreferences(voices, { accent, gender });
   if (voicePool.length === 0 && accent !== 'auto') {
     voicePool = filterVoicesByPreferences(voices, { accent, gender: 'any' });
@@ -29,7 +30,7 @@ export function buildVoiceOptionsMarkup(voices = [], { accent = 'auto', gender =
   if (voicePool.length === 0) {
     voicePool = voices;
   }
-  return `<option value="">Auto-select best match for accent &amp; gender</option>${voicePool
+  return `<option value="">${escapeHtml(t(lang, 'autoMatchVoiceOpt'))}</option>${voicePool
     .slice(0, 35)
     .map((v) => {
       const g = inferVoiceGender(v);
@@ -55,17 +56,24 @@ function getZoomScaleClass(zoom) {
   return map[zoom] || 'text-[100%]';
 }
 
+function formatClock(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
 /**
  * Renders the static outer shell once so live <webview> instances are never unnecessarily recreated.
  */
-export function mountBrowserShell(rootEl) {
+export function mountBrowserShell(rootEl, lang = 'en') {
   rootEl.innerHTML = `
     <div id="navi-root" class="min-h-screen flex flex-col bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface pb-20 lg:pb-0">
-      <a href="#reader-main" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-gutter-md focus:py-gutter-sm focus:rounded-full focus:bg-light-primary focus:text-light-on-primary dark:focus:bg-dark-primary dark:focus:text-dark-on-primary font-label text-label-md">
-        Skip to webpage content
+      <a id="skip-to-content-link" href="#reader-main" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-gutter-md focus:py-gutter-sm focus:rounded-full focus:bg-light-primary focus:text-light-on-primary dark:focus:bg-dark-primary dark:focus:text-dark-on-primary font-label text-label-md">
+        ${escapeHtml(t(lang, 'skipToContent'))}
       </a>
 
-      <!-- Top Tab Strip + Mode Switcher -->
+      <!-- Top Tab Strip + Language + Mode Switcher -->
       <div id="navi-tab-strip" class="bg-light-surface-container dark:bg-dark-surface-container border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm sm:px-gutter-lg py-gutter-xs"></div>
 
       <!-- Top Browser & Voice Command Chrome -->
@@ -109,6 +117,10 @@ export function renderTabStrip(state) {
   const host = document.getElementById('navi-tab-strip');
   if (!host) return;
   const activeTab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
+
+  const skipLink = document.getElementById('skip-to-content-link');
+  if (skipLink) skipLink.textContent = t(lang, 'skipToContent');
 
   const tabsHtml = state.tabs
     .map((tab, idx) => {
@@ -131,7 +143,7 @@ export function renderTabStrip(state) {
             <span class="material-symbols-outlined text-body-md ${isActive ? 'text-light-primary dark:text-dark-primary' : ''}" aria-hidden="true">${
               tab.loading ? 'hourglass_top' : tab.url.startsWith('navi://') ? 'explore' : 'public'
             }</span>
-            <span class="truncate">${idx + 1}. ${escapeHtml(tab.title || 'New tab')}</span>
+            <span class="truncate">${idx + 1}. ${escapeHtml(tab.title || t(lang, 'newTab'))}</span>
           </button>
           ${
             state.tabs.length > 1
@@ -139,7 +151,7 @@ export function renderTabStrip(state) {
                   type="button"
                   data-action="close-tab"
                   data-tab-id="${escapeHtml(tab.id)}"
-                  aria-label="Close tab ${escapeHtml(tab.title)}"
+                  aria-label="${escapeHtml(t(lang, 'closeTabAria', { title: tab.title }))}"
                   class="inline-flex items-center justify-center w-7 h-7 mr-1 rounded-full hover:bg-light-surface-variant dark:hover:bg-dark-surface-variant text-light-on-surface-variant dark:text-dark-on-surface-variant"
                 >
                   <span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
@@ -166,38 +178,51 @@ export function renderTabStrip(state) {
         }"
       >
         <span class="material-symbols-outlined text-body-md" aria-hidden="true">${icon}</span>
-        <span class="hidden sm:inline">${label}</span>
+        <span class="hidden sm:inline">${escapeHtml(label)}</span>
       </button>
     `;
   };
 
   host.innerHTML = `
-    <div class="max-w-[1440px] mx-auto flex items-center justify-between gap-gutter-sm">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-gutter-sm">
       <div class="flex items-center gap-gutter-xs overflow-x-auto navi-tab-scroll flex-1 min-w-0 py-0.5" role="tablist" aria-label="Browser tabs">
         ${tabsHtml}
         <button
           type="button"
           data-action="new-tab"
-          aria-label="Open new tab (Ctrl+T)"
+          aria-label="${escapeHtml(t(lang, 'newTabAria'))}"
           class="inline-flex items-center justify-center gap-1 shrink-0 min-h-8 px-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
         >
           <span class="material-symbols-outlined text-body-md" aria-hidden="true">add</span>
-          <span class="hidden md:inline">New tab</span>
+          <span class="hidden md:inline">${escapeHtml(t(lang, 'newTab'))}</span>
         </button>
       </div>
 
       <div class="flex items-center gap-gutter-xs shrink-0">
-        <div role="group" aria-label="Browser view mode" class="inline-flex items-center p-0.5 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
-          ${viewBtn('reader', 'article', 'Reader')}
-          ${viewBtn('live', 'web', 'Live web')}
-          ${viewBtn('split', 'vertical_split', 'Split')}
+        <div class="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
+          <span class="material-symbols-outlined text-body-md text-light-secondary dark:text-dark-secondary" aria-hidden="true">translate</span>
+          <select
+            id="quick-lang-select"
+            aria-label="${escapeHtml(t(lang, 'switchLanguageAria'))}"
+            class="bg-transparent border-0 font-label text-label-sm text-light-on-surface dark:text-dark-on-surface focus:outline-none cursor-pointer pr-1"
+          >
+            ${SUPPORTED_LANGUAGES.map(
+              (l) => `<option value="${l.code}" ${lang === l.code ? 'selected' : ''}>${escapeHtml(l.nativeLabel)}</option>`
+            ).join('')}
+          </select>
+        </div>
+
+        <div role="group" aria-label="${escapeHtml(t(lang, 'viewModeGroupAria'))}" class="inline-flex items-center p-0.5 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
+          ${viewBtn('reader', 'article', t(lang, 'viewReader'))}
+          ${viewBtn('live', 'web', t(lang, 'viewLive'))}
+          ${viewBtn('split', 'vertical_split', t(lang, 'viewSplit'))}
         </div>
 
         <button
           type="button"
           data-action="open-modal"
           data-modal="bookmarks"
-          aria-label="Open bookmarks"
+          aria-label="${escapeHtml(t(lang, 'bookmarksAria'))}"
           class="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
         >
           <span class="material-symbols-outlined text-body-md" aria-hidden="true">bookmarks</span>
@@ -207,7 +232,7 @@ export function renderTabStrip(state) {
           type="button"
           data-action="open-modal"
           data-modal="history"
-          aria-label="Open browsing history"
+          aria-label="${escapeHtml(t(lang, 'historyAria'))}"
           class="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
         >
           <span class="material-symbols-outlined text-body-md" aria-hidden="true">history</span>
@@ -216,7 +241,7 @@ export function renderTabStrip(state) {
         <button
           type="button"
           data-action="toggle-theme"
-          aria-label="Switch to ${state.settings.theme === 'dark' ? 'light' : 'high-contrast dark'} theme (D)"
+          aria-label="${escapeHtml(state.settings.theme === 'dark' ? t(lang, 'themeLightAria') : t(lang, 'themeDarkAria'))}"
           class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
         >
           <span class="material-symbols-outlined text-body-md" aria-hidden="true">${state.settings.theme === 'dark' ? 'light_mode' : 'contrast'}</span>
@@ -231,6 +256,7 @@ export function renderToolbar(state) {
   const row2 = document.getElementById('navi-toolbar-row2');
   if (!row1 || !row2) return;
 
+  const lang = normalizeAppLanguage(state.settings.language);
   const activeTab = getActiveTab(state);
   const canBack = activeTab.historyIndex > 0;
   const canForward = activeTab.historyIndex < activeTab.history.length - 1;
@@ -239,13 +265,13 @@ export function renderToolbar(state) {
 
   row1.innerHTML = `
     <div class="flex items-center gap-gutter-sm">
-      <button type="button" data-action="go-home" aria-label="Navi Start Page" class="flex items-center gap-gutter-sm text-left rounded-full pr-gutter-xs">
+      <button type="button" data-action="go-home" aria-label="${escapeHtml(t(lang, 'navHomeAria'))}" class="flex items-center gap-gutter-sm text-left rounded-full pr-gutter-xs">
         <span class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary shrink-0">
           <span class="material-symbols-outlined text-title-lg" aria-hidden="true">explore</span>
         </span>
         <span class="flex flex-col">
           <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface leading-none">Navi</span>
-          <span class="hidden sm:inline font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Browse Beyond Sight</span>
+          <span class="hidden sm:inline font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(t(lang, 'brandSubtitle'))}</span>
         </span>
       </button>
     </div>
@@ -256,7 +282,7 @@ export function renderToolbar(state) {
           type="button"
           data-action="nav-back"
           ${canBack ? '' : 'disabled'}
-          aria-label="Go back"
+          aria-label="${escapeHtml(t(lang, 'navBackAria'))}"
           class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant disabled:opacity-40 hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
         >
           <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_back</span>
@@ -265,7 +291,7 @@ export function renderToolbar(state) {
           type="button"
           data-action="nav-forward"
           ${canForward ? '' : 'disabled'}
-          aria-label="Go forward"
+          aria-label="${escapeHtml(t(lang, 'navForwardAria'))}"
           class="hidden sm:inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant disabled:opacity-40 hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
         >
           <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
@@ -273,7 +299,7 @@ export function renderToolbar(state) {
         <button
           type="button"
           data-action="nav-reload"
-          aria-label="Reload page"
+          aria-label="${escapeHtml(t(lang, 'navReloadAria'))}"
           class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
         >
           <span class="material-symbols-outlined text-title-lg ${activeTab.loading ? 'animate-spin' : ''}" aria-hidden="true">${
@@ -289,13 +315,13 @@ export function renderToolbar(state) {
         <input
           id="url-input"
           type="search"
-          aria-label="Website address or search"
+          aria-label="${escapeHtml(t(lang, 'urlAria'))}"
           value="${escapeHtml(getDisplayUrl(activeTab.url))}"
-          placeholder="Enter URL or search web (Ctrl+L)"
+          placeholder="${escapeHtml(t(lang, 'urlPlaceholder'))}"
           class="flex-1 min-w-0 bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none"
         >
         <kbd class="hidden md:inline-block px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">Ctrl+L</kbd>
-        <button type="submit" aria-label="Go to website or search" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high">
+        <button type="submit" aria-label="${escapeHtml(t(lang, 'urlGoAria'))}" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high">
           <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
         </button>
       </form>
@@ -314,7 +340,7 @@ export function renderToolbar(state) {
         } font-label text-label-lg transition-colors duration-state-change"
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">${state.isListening ? 'hearing' : 'mic'}</span>
-        <span>${state.isListening ? 'Listening...' : 'Speak command'}</span>
+        <span>${escapeHtml(state.isListening ? t(lang, 'listening') : t(lang, 'speakCommand'))}</span>
         <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary font-mono text-mono-sm">M</kbd>
       </button>
 
@@ -322,8 +348,8 @@ export function renderToolbar(state) {
         type="button"
         data-action="open-modal"
         data-modal="voice"
-        aria-label="Open typed voice command bar"
-        title="Voice command bar"
+        aria-label="${escapeHtml(t(lang, 'voiceBarAria'))}"
+        title="${escapeHtml(t(lang, 'voiceBarAria'))}"
         class="hidden sm:inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">keyboard_voice</span>
@@ -332,19 +358,19 @@ export function renderToolbar(state) {
       <button
         type="button"
         data-action="open-local-file"
-        aria-label="Open PDF book, PowerPoint, or offline exam file (Ctrl+O)"
-        title="Open PDF, PowerPoint, or Exam file (Ctrl+O)"
+        aria-label="${escapeHtml(t(lang, 'openLocalFileAria'))}"
+        title="${escapeHtml(t(lang, 'openLocalFileAria'))}"
         class="inline-flex items-center justify-center gap-1 min-h-10 sm:min-h-11 px-gutter-sm sm:px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm"
       >
         <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">folder_open</span>
-        <span class="hidden xl:inline">Open PDF / PPT</span>
+        <span class="hidden xl:inline">${escapeHtml(t(lang, 'openLocalFile'))}</span>
       </button>
 
       <button
         type="button"
         data-action="toggle-bookmark"
         aria-pressed="${isBookmarked}"
-        aria-label="${isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}"
+        aria-label="${escapeHtml(isBookmarked ? t(lang, 'bookmarkRemoveAria') : t(lang, 'bookmarkAddAria'))}"
         class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg ${isBookmarked ? 'text-light-primary dark:text-dark-primary' : ''}" aria-hidden="true">${
@@ -356,25 +382,34 @@ export function renderToolbar(state) {
         type="button"
         data-action="open-modal"
         data-modal="guide"
-        aria-label="Open voice and keyboard navigation guide (G or F1)"
-        title="Voice & Keyboard Guide (G / F1)"
+        aria-label="${escapeHtml(t(lang, 'guideAria'))}"
+        title="${escapeHtml(t(lang, 'guideAria'))}"
         class="inline-flex items-center justify-center gap-1 min-h-10 sm:min-h-11 px-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm"
       >
         <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">help</span>
-        <span class="hidden xl:inline">Guide</span>
+        <span class="hidden xl:inline">${escapeHtml(t(lang, 'guide'))}</span>
       </button>
 
       <button
         type="button"
         data-action="open-modal"
         data-modal="settings"
-        aria-label="Accessibility and voice settings"
+        aria-label="${escapeHtml(t(lang, 'settingsAria'))}"
         class="inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">accessibility_new</span>
       </button>
     </div>
   `;
+
+  const voiceBadgeText =
+    state.settings.voiceAccent === 'auto' && state.settings.voiceGender === 'any'
+      ? `${t(lang, 'voice')} (${getLanguageMeta(lang).shortLabel})`
+      : `${state.settings.voiceAccent === 'auto' ? getLanguageMeta(lang).shortLabel : state.settings.voiceAccent}${
+          state.settings.voiceGender === 'any'
+            ? ''
+            : ` • ${state.settings.voiceGender.charAt(0).toUpperCase() + state.settings.voiceGender.slice(1)}`
+        }`;
 
   row2.innerHTML = `
     <div class="hidden lg:flex flex-wrap items-center gap-gutter-sm">
@@ -386,7 +421,7 @@ export function renderToolbar(state) {
         class="inline-flex items-center justify-center gap-gutter-sm min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md hover:opacity-95"
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">${isSpeaking ? 'pause' : 'play_arrow'}</span>
-        <span>${isSpeaking ? 'Pause reading' : state.speechStatus === 'paused' ? 'Resume reading' : 'Read page'}</span>
+        <span>${escapeHtml(isSpeaking ? t(lang, 'pauseReading') : state.speechStatus === 'paused' ? t(lang, 'resumeReading') : t(lang, 'readPage'))}</span>
         <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-on-secondary-container dark:bg-dark-secondary-container text-light-on-secondary dark:text-dark-on-secondary-container font-mono text-mono-sm">Space</kbd>
       </button>
 
@@ -396,48 +431,28 @@ export function renderToolbar(state) {
         class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">stop</span>
-        <span>Stop</span>
+        <span>${escapeHtml(t(lang, 'stop'))}</span>
       </button>
 
       <button
         type="button"
         data-action="cycle-speed"
-        aria-label="Change speech speed, currently ${state.settings.speechRate}x"
+        aria-label="${escapeHtml(t(lang, 'speedAria', { rate: state.settings.speechRate }))}"
         class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md tabular-nums hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">speed</span>
-        <span>${state.settings.speechRate}x speed</span>
-      </button>
-
-      <button
-        type="button"
-        data-action="open-modal"
-        data-modal="guide"
-        aria-label="Open voice and keyboard navigation guide (G or F1)"
-        title="Voice & Keyboard Guide (G / F1)"
-        class="inline-flex items-center justify-center gap-1 min-h-10 sm:min-h-11 px-gutter-sm rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm"
-      >
-        <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">help</span>
-        <span class="hidden xl:inline">Guide</span>
+        <span>${escapeHtml(t(lang, 'speedSuffix', { rate: state.settings.speechRate }))}</span>
       </button>
 
       <button
         type="button"
         data-action="open-modal"
         data-modal="settings"
-        aria-label="Change voice accent and male or female voice"
+        aria-label="${escapeHtml(t(lang, 'voiceSettingsAria'))}"
         class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">record_voice_over</span>
-        <span>${
-          state.settings.voiceAccent === 'auto' && state.settings.voiceGender === 'any'
-            ? 'Voice'
-            : `${state.settings.voiceAccent === 'auto' ? 'Auto' : state.settings.voiceAccent} • ${
-                state.settings.voiceGender === 'any'
-                  ? 'Any'
-                  : state.settings.voiceGender.charAt(0).toUpperCase() + state.settings.voiceGender.slice(1)
-              }`
-        }</span>
+        <span>${escapeHtml(voiceBadgeText)}</span>
       </button>
 
       <div class="h-6 w-px bg-light-outline-variant dark:bg-dark-outline-variant" aria-hidden="true"></div>
@@ -448,7 +463,7 @@ export function renderToolbar(state) {
         class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg" aria-hidden="true">format_h2</span>
-        <span>Next heading</span>
+        <span>${escapeHtml(t(lang, 'nextHeading'))}</span>
         <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">H</kbd>
       </button>
 
@@ -459,7 +474,7 @@ export function renderToolbar(state) {
         class="inline-flex items-center justify-center gap-gutter-xs min-h-11 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
       >
         <span class="material-symbols-outlined text-title-lg text-light-secondary dark:text-dark-secondary" aria-hidden="true">auto_awesome</span>
-        <span>${state.aiDrawerOpen ? 'Hide AI' : 'Show AI'}</span>
+        <span>${escapeHtml(state.aiDrawerOpen ? t(lang, 'hideAi') : t(lang, 'showAi'))}</span>
         <kbd class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">A</kbd>
       </button>
     </div>
@@ -471,9 +486,9 @@ export function renderToolbar(state) {
       </span>
       ${
         state.sleepTimer?.active
-          ? `<span class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-full bg-light-primary text-light-on-primary shrink-0">Timer ${Math.floor(
-              state.sleepTimer.remainingSeconds / 60
-            )}:${String(state.sleepTimer.remainingSeconds % 60).padStart(2, '0')}</span>`
+          ? `<span class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-full bg-light-primary text-light-on-primary shrink-0">${escapeHtml(
+              t(lang, 'timerBadge', { clock: formatClock(state.sleepTimer.remainingSeconds) })
+            )}</span>`
           : ''
       }
     </div>
@@ -485,11 +500,11 @@ export function renderReader(state) {
   const mainCol = document.getElementById('navi-main-col');
   if (!reader || !mainCol) return;
 
+  const lang = normalizeAppLanguage(state.settings.language);
   const showReader = state.viewMode === 'reader' || state.viewMode === 'split';
   reader.classList.toggle('hidden', !showReader);
   reader.classList.toggle('navi-dyslexia-spacing', Boolean(state.settings.dyslexiaSpacing));
 
-  // Adjust column span based on AI drawer state on desktop
   mainCol.className = `${
     state.aiDrawerOpen ? 'lg:col-span-8' : 'lg:col-span-12'
   } flex flex-col gap-gutter-md min-w-0 ${getZoomScaleClass(state.settings.zoom)}`;
@@ -503,9 +518,9 @@ export function renderReader(state) {
     reader.innerHTML = `
       <div class="flex flex-col items-center justify-center py-section gap-gutter-md text-center">
         <span class="material-symbols-outlined text-display-lg text-light-secondary dark:text-dark-secondary animate-spin" aria-hidden="true">progress_activity</span>
-        <h1 class="font-headline text-headline-md">Loading accessible view...</h1>
+        <h1 class="font-headline text-headline-md">${escapeHtml(t(lang, 'loadingAccessibleView'))}</h1>
         <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          Extracting headings, article text, and image descriptions from ${escapeHtml(tab.url)}.
+          ${escapeHtml(t(lang, 'loadingExtracting', { url: tab.url }))}
         </p>
       </div>
     `;
@@ -517,20 +532,20 @@ export function renderReader(state) {
       <div class="rounded-lg bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container p-gutter-lg flex flex-col gap-gutter-md">
         <div class="flex items-center gap-gutter-sm">
           <span class="material-symbols-outlined text-headline-md" aria-hidden="true">error</span>
-          <h1 class="font-headline text-headline-md">Unable to open this page</h1>
+          <h1 class="font-headline text-headline-md">${escapeHtml(t(lang, 'unableToOpenPage'))}</h1>
         </div>
         <p class="font-body text-body-md">${escapeHtml(tab.error)}</p>
         <div class="flex flex-wrap gap-gutter-sm">
           <button type="button" data-action="nav-reload" class="inline-flex items-center gap-gutter-xs min-h-11 px-gutter-md rounded-full bg-light-primary text-light-on-primary font-label text-label-md">
             <span class="material-symbols-outlined text-title-md" aria-hidden="true">refresh</span>
-            Try again
+            ${escapeHtml(t(lang, 'tryAgain'))}
           </button>
           <button type="button" data-action="set-view-mode" data-mode="live" class="inline-flex items-center gap-gutter-xs min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-md">
             <span class="material-symbols-outlined text-title-md" aria-hidden="true">web</span>
-            Open in Live Web View
+            ${escapeHtml(t(lang, 'openInLiveWebView'))}
           </button>
           <button type="button" data-action="go-home" class="inline-flex items-center gap-gutter-xs min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-md">
-            Return to Navi Home
+            ${escapeHtml(t(lang, 'returnHome'))}
           </button>
         </div>
       </div>
@@ -559,11 +574,11 @@ export function renderReader(state) {
               type="button"
               data-action="speak-from-heading"
               data-block-index="${page.blocks.indexOf(block)}"
-              aria-label="Read aloud from ${escapeHtml(block.text)}"
+              aria-label="${escapeHtml(t(lang, 'readAloudFrom', { text: block.text }))}"
               class="opacity-70 group-hover:opacity-100 focus:opacity-100 inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-light-secondary dark:text-dark-secondary font-label text-label-sm"
             >
               <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
-              <span>Read</span>
+              <span>${escapeHtml(t(lang, 'readWordBtn'))}</span>
             </button>
           </h${Math.min(4, Math.max(2, block.level))}>
         `;
@@ -571,7 +586,7 @@ export function renderReader(state) {
 
       if (block.type === 'image') {
         return `
-          <section aria-label="Article figure and AI image description" class="grid grid-cols-1 md:grid-cols-12 gap-gutter-md items-stretch my-gutter-xs">
+          <section aria-label="${escapeHtml(t(lang, 'aiImageDescTitle'))}" class="grid grid-cols-1 md:grid-cols-12 gap-gutter-md items-stretch my-gutter-xs">
             <figure class="md:col-span-6 rounded-lg overflow-hidden border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-center min-h-[190px]">
               <img
                 src="${escapeHtml(block.src)}"
@@ -590,9 +605,9 @@ export function renderReader(state) {
               <header class="flex flex-col gap-gutter-xs">
                 <div class="flex items-center gap-gutter-xs text-light-secondary dark:text-dark-secondary">
                   <span class="material-symbols-outlined text-title-lg" aria-hidden="true">image_search</span>
-                  <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">AI image description</h3>
+                  <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(t(lang, 'aiImageDescTitle'))}</h3>
                 </div>
-                <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(block.caption || 'Webpage image')}</p>
+                <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(block.caption || t(lang, 'webpageImageFallback'))}</p>
               </header>
               <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface text-pretty">
                 ${escapeHtml(block.aiDescription)}
@@ -605,7 +620,7 @@ export function renderReader(state) {
                   class="inline-flex items-center gap-gutter-xs min-h-10 px-gutter-md py-gutter-xs rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md hover:opacity-95"
                 >
                   <span class="material-symbols-outlined text-title-md" aria-hidden="true">volume_up</span>
-                  <span>Read description</span>
+                  <span>${escapeHtml(t(lang, 'readDescription'))}</span>
                 </button>
               </footer>
             </article>
@@ -647,9 +662,9 @@ export function renderReader(state) {
             <div class="flex items-center justify-between gap-gutter-xs">
               <div class="flex items-center gap-gutter-xs">
                 <span class="material-symbols-outlined text-light-primary dark:text-dark-primary text-body-lg" aria-hidden="true">volume_up</span>
-                <span class="font-label text-label-sm text-light-primary dark:text-dark-primary">${
-                  state.speechStatus === 'speaking' ? 'Reading aloud now' : 'Selected paragraph'
-                }</span>
+                <span class="font-label text-label-sm text-light-primary dark:text-dark-primary">${escapeHtml(
+                  state.speechStatus === 'speaking' ? t(lang, 'readingAloudNow') : t(lang, 'selectedParagraph')
+                )}</span>
               </div>
               <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 ${speakIdx + 1} / ${speakableIds.length}
@@ -670,7 +685,7 @@ export function renderReader(state) {
           data-speak-index="${speakIdx}"
           role="button"
           tabindex="0"
-          aria-label="Read paragraph ${speakIdx + 1} aloud"
+          aria-label="${escapeHtml(t(lang, 'readParagraphAria', { index: speakIdx + 1 }))}"
           class="p-gutter-md rounded-md hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low border border-transparent hover:border-light-outline-variant dark:hover:border-dark-outline-variant cursor-pointer transition-colors duration-state-change"
         >
           <p class="font-body text-body-lg text-light-on-surface dark:text-dark-on-surface text-pretty max-w-prose ${
@@ -684,6 +699,7 @@ export function renderReader(state) {
     })
     .join('');
 
+  const quickSites = getQuickSites(lang);
   const quickDestinationsHtml = page.isHomePage
     ? `
       <section aria-label="Quick accessible destinations" class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
@@ -693,14 +709,15 @@ export function renderReader(state) {
           class="sm:col-span-2 text-left rounded-lg bg-light-secondary-container dark:bg-dark-secondary-container border-2 border-light-secondary dark:border-dark-secondary p-gutter-md flex items-center justify-between gap-gutter-md hover:opacity-95"
         >
           <div class="flex flex-col gap-gutter-xs">
-            <span class="font-label text-label-sm text-light-on-secondary-container dark:text-dark-on-secondary-container">PDF BOOKS • POWERPOINT (.PPTX/.PPT) • OFFLINE EXAMS</span>
-            <h3 class="font-title text-title-lg text-light-on-secondary-container dark:text-dark-on-secondary-container">Open a PDF Book, PowerPoint Slides, or Exam File</h3>
-            <p class="font-body text-body-sm text-light-on-secondary-container dark:text-dark-on-secondary-container">Press Ctrl+O or say "open file" to study books, slides, and speaker notes aloud or generate a practice voice quiz.</p>
+            <span class="font-label text-label-sm text-light-on-secondary-container dark:text-dark-on-secondary-container">${escapeHtml(t(lang, 'openFileBannerTag'))}</span>
+            <h3 class="font-title text-title-lg text-light-on-secondary-container dark:text-dark-on-secondary-container">${escapeHtml(t(lang, 'openFileBannerTitle'))}</h3>
+            <p class="font-body text-body-sm text-light-on-secondary-container dark:text-dark-on-secondary-container">${escapeHtml(t(lang, 'openFileBannerDesc'))}</p>
           </div>
           <span class="material-symbols-outlined text-display-lg text-light-on-secondary-container dark:text-dark-on-secondary-container shrink-0" aria-hidden="true">menu_book</span>
         </button>
-        ${QUICK_SITES.map(
-          (site) => `
+        ${quickSites
+          .map(
+            (site) => `
           <button
             type="button"
             data-action="navigate-link"
@@ -714,7 +731,8 @@ export function renderReader(state) {
             <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(site.title)}</h3>
             <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(site.description)}</p>
           </button>`
-        ).join('')}
+          )
+          .join('')}
       </section>
     `
     : '';
@@ -726,25 +744,30 @@ export function renderReader(state) {
   const images = page.images || [];
   const overview = page.siteOverview || {
     summaryLine: page.byline || page.title,
-    inventoryLine: `${page.headings?.length || 0} headings, ${buttons.length} buttons, ${links.length} links, ${images.length} images, ${icons.length} icons`,
+    inventoryLine: t(lang, 'countsLine', {
+      headings: page.headings?.length || 0,
+      buttons: buttons.length,
+      links: links.length,
+      media: images.length + icons.length,
+    }),
   };
 
   const siteOverviewCardHtml = !page.isHomePage
     ? `
-      <section aria-label="Website overview and voice controls" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+      <section aria-label="${escapeHtml(t(lang, 'websiteOverview'))}" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
         <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
           <div class="flex items-center gap-gutter-xs text-light-secondary dark:text-dark-secondary">
             <span class="material-symbols-outlined text-title-lg" aria-hidden="true">summarize</span>
-            <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Website overview</h2>
+            <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(t(lang, 'websiteOverview'))}</h2>
           </div>
           <div class="flex flex-wrap gap-gutter-xs">
             <button type="button" data-action="speak-directory" data-kind="overview" class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm hover:opacity-95">
               <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
-              <span>Hear overview</span>
+              <span>${escapeHtml(t(lang, 'hearOverview'))}</span>
             </button>
             <button type="button" data-action="speak-directory" data-kind="everything" class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm hover:opacity-95">
               <span class="material-symbols-outlined text-body-md" aria-hidden="true">record_voice_over</span>
-              <span>Read everything</span>
+              <span>${escapeHtml(t(lang, 'readEverything'))}</span>
             </button>
           </div>
         </div>
@@ -752,23 +775,23 @@ export function renderReader(state) {
         <p class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(overview.inventoryLine)}</p>
         <div class="flex flex-wrap gap-gutter-xs pt-gutter-xs" role="group" aria-label="Read website elements aloud">
           <button type="button" data-action="speak-directory" data-kind="buttons" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
-            Read buttons (${buttons.length})
+            ${escapeHtml(t(lang, 'readButtonsCount', { count: buttons.length }))}
           </button>
           <button type="button" data-action="speak-directory" data-kind="links" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
-            Read links (${links.length})
+            ${escapeHtml(t(lang, 'readLinksCount', { count: links.length }))}
           </button>
           <button type="button" data-action="speak-directory" data-kind="images" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
-            Read images &amp; icons (${images.length + icons.length})
+            ${escapeHtml(t(lang, 'readMediaCount', { count: images.length + icons.length }))}
           </button>
           ${
             forms.length > 0
               ? `<button type="button" data-action="speak-directory" data-kind="forms" class="min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary">
-                  Read forms (${forms.length})
+                  ${escapeHtml(t(lang, 'readFormsCount', { count: forms.length }))}
                 </button>`
               : ''
           }
           <button type="button" data-action="start-study-quiz" class="min-h-9 px-gutter-md rounded-full bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-sm hover:opacity-95">
-            Quiz me on this content
+            ${escapeHtml(t(lang, 'quizMeContent'))}
           </button>
         </div>
       </section>
@@ -781,8 +804,8 @@ export function renderReader(state) {
       ? `
       <form id="site-search-form" data-action-url="${escapeHtml(siteSearchForms[0].action)}" data-param="${escapeHtml(siteSearchForms[0].inputs[0]?.name || 'q')}" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-wrap items-center gap-gutter-sm">
         <span class="material-symbols-outlined text-light-secondary dark:text-dark-secondary text-title-lg" aria-hidden="true">search</span>
-        <input id="site-search-input" type="search" aria-label="Search inside ${escapeHtml(page.siteName)}" placeholder="Search inside ${escapeHtml(page.siteName)} (or say 'search this site for ...')" class="flex-1 min-w-[180px] min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
-        <button type="submit" class="min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md">Search site</button>
+        <input id="site-search-input" type="search" aria-label="${escapeHtml(t(lang, 'searchInsideSitePlaceholder', { site: page.siteName }))}" placeholder="${escapeHtml(t(lang, 'searchInsideSitePlaceholder', { site: page.siteName }))}" class="flex-1 min-w-[180px] min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
+        <button type="submit" class="min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md">${escapeHtml(t(lang, 'searchSiteBtn'))}</button>
       </form>
     `
       : '';
@@ -794,7 +817,7 @@ export function renderReader(state) {
           buttons.length > 0
             ? `<details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
                 <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
-                  Buttons &amp; controls (${buttons.length}) • Click or say "click &lt;name&gt;"
+                  ${escapeHtml(t(lang, 'buttonsDirectorySummary', { count: buttons.length }))}
                 </summary>
                 <div class="mt-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
                   ${buttons
@@ -823,7 +846,7 @@ export function renderReader(state) {
           links.length > 0
             ? `<details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
                 <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
-                  Pages &amp; links (${links.length}) • Click or say "open &lt;page name&gt;"
+                  ${escapeHtml(t(lang, 'linksDirectorySummary', { count: links.length }))}
                 </summary>
                 <div class="mt-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
                   ${links
@@ -850,15 +873,15 @@ export function renderReader(state) {
           images.length > 0 || icons.length > 0
             ? `<details class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
                 <summary class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface cursor-pointer">
-                  Images (${images.length}) &amp; UI Icons (${icons.length})
+                  ${escapeHtml(t(lang, 'imagesIconsSummary', { images: images.length, icons: icons.length }))}
                 </summary>
                 <div class="mt-gutter-md flex flex-col gap-gutter-xs">
                   ${images
                     .map(
                       (img, idx) => `
                     <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
-                      <span class="font-body text-body-sm"><strong>Image ${idx + 1}:</strong> ${escapeHtml(img.aiDescription)}</span>
-                      <button type="button" data-action="speak-text" data-speak="${escapeHtml(img.aiDescription)}" class="shrink-0 px-gutter-sm py-1 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm">Listen</button>
+                      <span class="font-body text-body-sm"><strong>${escapeHtml(t(lang, 'imageNum', { index: idx + 1 }))}</strong> ${escapeHtml(img.aiDescription)}</span>
+                      <button type="button" data-action="speak-text" data-speak="${escapeHtml(img.aiDescription)}" class="shrink-0 px-gutter-sm py-1 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm">${escapeHtml(t(lang, 'listen'))}</button>
                     </div>`
                     )
                     .join('')}
@@ -866,8 +889,8 @@ export function renderReader(state) {
                     .map(
                       (ic, idx) => `
                     <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant">
-                      <span class="font-body text-body-sm"><strong>Icon ${idx + 1}:</strong> ${escapeHtml(ic.label)} (${escapeHtml(ic.region)})</span>
-                      <button type="button" data-action="speak-text" data-speak="${escapeHtml(ic.label)} icon in ${escapeHtml(ic.region)}" class="shrink-0 px-gutter-sm py-1 rounded-full bg-light-surface-container font-label text-label-sm">Listen</button>
+                      <span class="font-body text-body-sm"><strong>${escapeHtml(t(lang, 'iconNum', { index: idx + 1 }))}</strong> ${escapeHtml(ic.label)} (${escapeHtml(ic.region)})</span>
+                      <button type="button" data-action="speak-text" data-speak="${escapeHtml(ic.label)}" class="shrink-0 px-gutter-sm py-1 rounded-full bg-light-surface-container font-label text-label-sm">${escapeHtml(t(lang, 'listen'))}</button>
                     </div>`
                     )
                     .join('')}
@@ -879,15 +902,22 @@ export function renderReader(state) {
     `
     : '';
 
-  const examPanelHtml = renderExamSection(tab);
-  const mediaSocialHtml = renderMediaAndSocialSection(state, tab);
+  const examPanelHtml = renderExamSection(tab, lang);
+  const mediaSocialHtml = renderMediaAndSocialSection(state, tab, lang);
 
   reader.innerHTML = `
     <header class="flex flex-col gap-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant">
       <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
-        <span class="font-mono text-mono-sm uppercase text-light-secondary dark:text-dark-secondary">${escapeHtml(page.siteName || 'Reader view')}</span>
+        <span class="font-mono text-mono-sm uppercase text-light-secondary dark:text-dark-secondary">${escapeHtml(page.siteName || t(lang, 'viewReader'))}</span>
         <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-          ${page.headings?.length || 0} headings • ${buttons.length} buttons • ${links.length} links • ${images.length + icons.length} media/icons
+          ${escapeHtml(
+            t(lang, 'countsLine', {
+              headings: page.headings?.length || 0,
+              buttons: buttons.length,
+              links: links.length,
+              media: images.length + icons.length,
+            })
+          )}
         </span>
       </div>
       <h1 class="font-display text-display-lg-mobile sm:text-display-lg text-light-on-surface dark:text-dark-on-surface text-balance">
@@ -912,14 +942,7 @@ export function renderReader(state) {
   `;
 }
 
-function formatClock(totalSeconds) {
-  const s = Math.max(0, Math.floor(totalSeconds || 0));
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${m}:${String(rem).padStart(2, '0')}`;
-}
-
-function renderMediaAndSocialSection(state, tab) {
+function renderMediaAndSocialSection(state, tab, lang) {
   const page = tab.page || {};
   const isSocial = Boolean(page.socialPlatform || page.media || state.mediaState?.hasMedia || state.sleepTimer?.active);
   if (!isSocial) return '';
@@ -935,18 +958,18 @@ function renderMediaAndSocialSection(state, tab) {
       : '';
 
   const timerStatus = state.sleepTimer?.active
-    ? `Sleep timer: ${formatClock(state.sleepTimer.remainingSeconds)} left`
-    : 'Sleep timer off';
+    ? t(lang, 'sleepTimerLeft', { clock: formatClock(state.sleepTimer.remainingSeconds) })
+    : t(lang, 'sleepTimerOff');
 
   return `
     <section aria-label="Accessible video, speed, and sleep timer controls" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border-2 border-light-secondary dark:border-dark-secondary p-gutter-md flex flex-col gap-gutter-sm">
       <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
         <div class="flex items-center gap-gutter-xs text-light-secondary dark:text-dark-secondary">
           <span class="material-symbols-outlined text-title-lg" aria-hidden="true">smart_display</span>
-          <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(platformLabel)} Voice &amp; Media Controls</h2>
+          <h2 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(t(lang, 'mediaControlsTitle', { platform: platformLabel }))}</h2>
         </div>
         <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          ${ms.hasMedia ? `${formatClock(ms.currentTime)} / ${formatClock(ms.duration)} • ${ms.playbackRate}x` : timerStatus}
+          ${ms.hasMedia ? `${formatClock(ms.currentTime)} / ${formatClock(ms.duration)} • ${ms.playbackRate}x` : escapeHtml(timerStatus)}
         </span>
       </div>
 
@@ -954,30 +977,30 @@ function renderMediaAndSocialSection(state, tab) {
 
       <div class="flex flex-wrap gap-gutter-xs" role="group" aria-label="Video playback and seek controls">
         <button type="button" data-action="media-ctrl" data-cmd="toggle" class="min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
-          ${ms.paused ? 'Play video' : 'Pause video'}
+          ${escapeHtml(ms.paused ? t(lang, 'playVideo') : t(lang, 'pauseVideo'))}
         </button>
         <button type="button" data-action="media-seek" data-seconds="-15" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
-          Rewind 15s
+          ${escapeHtml(t(lang, 'rewind15'))}
         </button>
         <button type="button" data-action="media-seek" data-seconds="15" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
-          Forward 15s
+          ${escapeHtml(t(lang, 'forward15'))}
         </button>
         <button type="button" data-action="media-ctrl" data-cmd="captions" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
-          Captions
+          ${escapeHtml(t(lang, 'captions'))}
         </button>
         <button type="button" data-action="media-ctrl" data-cmd="like" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
-          Like
+          ${escapeHtml(t(lang, 'like'))}
         </button>
         <button type="button" data-action="media-ctrl" data-cmd="next" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
-          Next video / post
+          ${escapeHtml(t(lang, 'nextVideoPost'))}
         </button>
         <button type="button" data-action="extract-from-live" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
-          Sync feed
+          ${escapeHtml(t(lang, 'syncFeed'))}
         </button>
       </div>
 
       <div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Video speed and sleep timer">
-        <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mr-1">Video speed:</span>
+        <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mr-1">${escapeHtml(t(lang, 'videoSpeedLabel'))}</span>
         ${[0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
           .map(
             (r) => `
@@ -988,7 +1011,7 @@ function renderMediaAndSocialSection(state, tab) {
           }">${r}x</button>`
           )
           .join('')}
-        <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant ml-2 mr-1">Sleep timer:</span>
+        <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant ml-2 mr-1">${escapeHtml(t(lang, 'sleepTimerLabel'))}</span>
         ${[5, 15, 30]
           .map(
             (mins) => `
@@ -997,9 +1020,9 @@ function renderMediaAndSocialSection(state, tab) {
           .join('')}
         ${
           state.sleepTimer?.active
-            ? `<button type="button" data-action="sleep-timer-cancel" class="min-h-9 px-gutter-sm rounded-full bg-light-error text-light-on-error font-label text-label-sm">Cancel (${formatClock(
-                state.sleepTimer.remainingSeconds
-              )})</button>`
+            ? `<button type="button" data-action="sleep-timer-cancel" class="min-h-9 px-gutter-sm rounded-full bg-light-error text-light-on-error font-label text-label-sm">${escapeHtml(
+                t(lang, 'cancelTimerClock', { clock: formatClock(state.sleepTimer.remainingSeconds) })
+              )}</button>`
             : ''
         }
       </div>
@@ -1007,7 +1030,7 @@ function renderMediaAndSocialSection(state, tab) {
   `;
 }
 
-function renderExamSection(tab) {
+function renderExamSection(tab, lang) {
   const exam = tab.page?.exam;
   if (!exam || !exam.questions?.length) return '';
 
@@ -1023,15 +1046,15 @@ function renderExamSection(tab) {
       <section aria-label="Exam submission confirmation" class="rounded-lg bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container border-2 border-light-tertiary dark:border-dark-tertiary p-gutter-lg flex flex-col gap-gutter-md">
         <div class="flex items-center gap-gutter-sm">
           <span class="material-symbols-outlined text-headline-md" aria-hidden="true">task_alt</span>
-          <h2 class="font-headline text-headline-md">Exam Submitted</h2>
+          <h2 class="font-headline text-headline-md">${escapeHtml(t(lang, 'examSubmittedTitle'))}</h2>
         </div>
         <p class="font-body text-body-lg">${escapeHtml(r.spokenReceipt)}</p>
         <div class="flex flex-wrap gap-gutter-sm">
           <button type="button" data-action="speak-text" data-speak="${escapeHtml(r.spokenReceipt)}" class="min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface font-label text-label-md">
-            Hear receipt again
+            ${escapeHtml(t(lang, 'hearReceiptAgain'))}
           </button>
           <button type="button" data-action="exam-restart" class="min-h-11 px-gutter-md rounded-full border border-current font-label text-label-md">
-            Retake exam
+            ${escapeHtml(t(lang, 'retakeExam'))}
           </button>
         </div>
       </section>
@@ -1050,7 +1073,7 @@ function renderExamSection(tab) {
                   type="button"
                   data-action="exam-propose"
                   data-answer="${escapeHtml(opt.key)}"
-                  data-label="${escapeHtml(`Option ${opt.key}: ${opt.label}`)}"
+                  data-label="${escapeHtml(`${opt.key}: ${opt.label}`)}"
                   aria-pressed="${isConfirmed || isPending}"
                   class="text-left min-h-12 px-gutter-md py-gutter-sm rounded-md border-2 flex items-center justify-between gap-gutter-sm transition-colors ${
                     isConfirmed
@@ -1065,9 +1088,9 @@ function renderExamSection(tab) {
                   </span>
                   ${
                     isConfirmed
-                      ? '<span class="font-label text-label-sm text-light-tertiary dark:text-dark-tertiary">Confirmed</span>'
+                      ? `<span class="font-label text-label-sm text-light-tertiary dark:text-dark-tertiary">${escapeHtml(t(lang, 'confirmedTag'))}</span>`
                       : isPending
-                      ? '<span class="font-label text-label-sm text-light-primary dark:text-dark-primary">Pending confirmation</span>'
+                      ? `<span class="font-label text-label-sm text-light-primary dark:text-dark-primary">${escapeHtml(t(lang, 'pendingTag'))}</span>`
                       : ''
                   }
                 </button>
@@ -1076,22 +1099,22 @@ function renderExamSection(tab) {
             .join('')}
         </div>`
       : `<form id="exam-text-answer-form" class="flex flex-wrap gap-gutter-sm">
-          <input id="exam-text-input" type="text" value="${escapeHtml(session.pendingAnswer?.answer || q.selectedAnswer || '')}" aria-label="Answer for question ${q.index}" placeholder="Speak 'answer ...' or type your answer" class="flex-1 min-w-[200px] min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
-          <button type="submit" class="min-h-11 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md">Set answer</button>
+          <input id="exam-text-input" type="text" value="${escapeHtml(session.pendingAnswer?.answer || q.selectedAnswer || '')}" aria-label="Answer for question ${q.index}" placeholder="${escapeHtml(t(lang, 'examInputPlaceholder'))}" class="flex-1 min-w-[200px] min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
+          <button type="submit" class="min-h-11 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-md">${escapeHtml(t(lang, 'setAnswerBtn'))}</button>
         </form>`;
 
   const pendingBannerHtml = session.pendingAnswer
     ? `
       <div role="alert" class="rounded-md bg-light-primary/10 dark:bg-dark-primary/15 border-2 border-light-primary dark:border-dark-primary p-gutter-md flex flex-wrap items-center justify-between gap-gutter-sm">
         <p class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
-          Pending answer: <strong>${escapeHtml(session.pendingAnswer.label)}</strong> — Say <code>"confirm answer"</code> to record it.
+          ${escapeHtml(t(lang, 'pendingAnswerBanner', { label: session.pendingAnswer.label }))}
         </p>
         <div class="flex gap-gutter-xs">
           <button type="button" data-action="exam-confirm" class="min-h-10 px-gutter-md rounded-full bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-sm">
-            Confirm &amp; Next
+            ${escapeHtml(t(lang, 'confirmAndNext'))}
           </button>
           <button type="button" data-action="exam-cancel-answer" class="min-h-10 px-gutter-md rounded-full border border-light-outline dark:border-dark-outline font-label text-label-sm">
-            Change answer
+            ${escapeHtml(t(lang, 'changeAnswer'))}
           </button>
         </div>
       </div>
@@ -1102,14 +1125,14 @@ function renderExamSection(tab) {
     ? `
       <div role="alert" class="rounded-md bg-light-secondary-container dark:bg-dark-secondary-container border-2 border-light-secondary dark:border-dark-secondary p-gutter-md flex flex-wrap items-center justify-between gap-gutter-sm">
         <p class="font-label text-label-md text-light-on-secondary-container dark:text-dark-on-secondary-container">
-          Ready to submit exam (${answeredCount} of ${total} answered). Say <code>"confirm submit"</code> to submit.
+          ${escapeHtml(t(lang, 'pendingSubmitBanner', { answered: answeredCount, total }))}
         </p>
         <div class="flex gap-gutter-xs">
           <button type="button" data-action="exam-confirm-submit" class="min-h-10 px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm">
-            Confirm Submit
+            ${escapeHtml(t(lang, 'confirmSubmit'))}
           </button>
           <button type="button" data-action="exam-cancel-submit" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-label text-label-sm">
-            Cancel
+            ${escapeHtml(t(lang, 'cancel'))}
           </button>
         </div>
       </div>
@@ -1122,18 +1145,18 @@ function renderExamSection(tab) {
         <div class="flex items-center gap-gutter-sm">
           <span class="material-symbols-outlined text-light-primary dark:text-dark-primary text-title-lg" aria-hidden="true">assignment</span>
           <div>
-            <h2 class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Voice-Guided Exam Mode</h2>
+            <h2 class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">${escapeHtml(t(lang, 'examWorkspaceTitle'))}</h2>
             <p class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-              Question ${q.index} of ${total} • ${answeredCount} confirmed
+              ${escapeHtml(t(lang, 'examProgressMeta', { current: q.index, total, answered: answeredCount }))}
             </p>
           </div>
         </div>
         <div class="flex flex-wrap gap-gutter-xs">
           <button type="button" data-action="exam-repeat" class="min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
-            Read question
+            ${escapeHtml(t(lang, 'readQuestion'))}
           </button>
           <button type="button" data-action="exam-review" class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm">
-            Review answers
+            ${escapeHtml(t(lang, 'reviewAnswers'))}
           </button>
         </div>
       </header>
@@ -1151,14 +1174,14 @@ function renderExamSection(tab) {
       <footer class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
         <div class="flex gap-gutter-xs">
           <button type="button" data-action="exam-prev" ${idx === 0 ? 'disabled' : ''} class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm disabled:opacity-40">
-            Previous question
+            ${escapeHtml(t(lang, 'prevQuestion'))}
           </button>
           <button type="button" data-action="exam-next" ${idx >= total - 1 ? 'disabled' : ''} class="min-h-10 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-label text-label-sm disabled:opacity-40">
-            Next question
+            ${escapeHtml(t(lang, 'nextQuestion'))}
           </button>
         </div>
         <button type="button" data-action="exam-request-submit" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">
-          Submit exam
+          ${escapeHtml(t(lang, 'submitExam'))}
         </button>
       </footer>
     </section>
@@ -1169,6 +1192,7 @@ export function renderAiDrawer(state) {
   const panel = document.getElementById('ai-assistant-panel');
   if (!panel) return;
 
+  const lang = normalizeAppLanguage(state.settings.language);
   const tab = getActiveTab(state);
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
 
@@ -1208,7 +1232,7 @@ export function renderAiDrawer(state) {
           <div class="pt-1">
             <button type="button" data-action="speak-text" data-speak="${escapeHtml(msg.text)}" class="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-secondary dark:text-dark-secondary font-label text-label-sm hover:bg-light-surface-container">
               <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
-              <span>Read reply</span>
+              <span>${escapeHtml(t(lang, 'readReply'))}</span>
             </button>
           </div>
         </div>
@@ -1218,8 +1242,8 @@ export function renderAiDrawer(state) {
 
   const privacyLabel =
     state.settings.aiProvider === 'local'
-      ? 'Privacy active • Local on-device AI'
-      : `Connected: ${state.settings.aiProvider} • Forms excluded`;
+      ? t(lang, 'aiPrivacyLocal')
+      : t(lang, 'aiPrivacyExternal', { provider: state.settings.aiProvider });
 
   panel.innerHTML = `
     <header class="flex items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
@@ -1228,7 +1252,7 @@ export function renderAiDrawer(state) {
           <span class="material-symbols-outlined text-title-lg" aria-hidden="true">auto_awesome</span>
         </span>
         <div>
-          <h2 class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">AI Assistant</h2>
+          <h2 class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">${escapeHtml(t(lang, 'aiAssistantTitle'))}</h2>
           <p class="font-label text-label-sm text-light-tertiary dark:text-dark-tertiary">${escapeHtml(privacyLabel)}</p>
         </div>
       </div>
@@ -1242,10 +1266,10 @@ export function renderAiDrawer(state) {
 
     <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
       <header class="flex items-center justify-between gap-gutter-sm">
-        <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Page summary</h3>
-        <button type="button" data-action="speak-summary" aria-label="Read page summary aloud" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-secondary dark:text-dark-secondary font-label text-label-sm hover:bg-light-surface-container">
+        <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(t(lang, 'pageSummaryTitle'))}</h3>
+        <button type="button" data-action="speak-summary" aria-label="${escapeHtml(t(lang, 'pageSummaryTitle'))}" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-secondary dark:text-dark-secondary font-label text-label-sm hover:bg-light-surface-container">
           <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
-          <span>Listen</span>
+          <span>${escapeHtml(t(lang, 'listen'))}</span>
         </button>
       </header>
       <ul class="flex flex-col gap-gutter-xs font-body text-body-md text-light-on-surface dark:text-dark-on-surface list-disc pl-gutter-md">
@@ -1256,16 +1280,16 @@ export function renderAiDrawer(state) {
     <div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Quick AI actions">
       <button type="button" data-action="ai-quick" data-mode="explain" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container border border-light-secondary dark:border-dark-secondary font-label text-label-md hover:opacity-90">
         <span class="material-symbols-outlined text-title-md" aria-hidden="true">auto_awesome</span>
-        <span>Explain simply</span>
+        <span>${escapeHtml(t(lang, 'explainSimply'))}</span>
       </button>
       <button type="button" data-action="ai-quick" data-mode="headings" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container">
-        <span>List headings</span>
+        <span>${escapeHtml(t(lang, 'listHeadings'))}</span>
       </button>
       <button type="button" data-action="ai-quick" data-mode="terms" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container">
-        <span>Key terms</span>
+        <span>${escapeHtml(t(lang, 'keyTerms'))}</span>
       </button>
       <button type="button" data-action="ai-quick" data-mode="images" class="inline-flex items-center gap-gutter-xs min-h-9 px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container">
-        <span>Describe images</span>
+        <span>${escapeHtml(t(lang, 'describeImages'))}</span>
       </button>
     </div>
 
@@ -1275,8 +1299,8 @@ export function renderAiDrawer(state) {
 
     <form id="ai-ask-form" role="search" class="mt-auto pt-gutter-sm">
       <div class="flex items-center min-h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline px-gutter-md gap-gutter-sm focus-within:border-light-secondary dark:focus-within:border-dark-secondary focus-within:ring-2 focus-within:ring-light-secondary dark:focus-within:ring-dark-secondary">
-        <input id="ai-question-input" type="search" aria-label="Ask Navi a question about this page" placeholder="Ask about this page..." class="flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none">
-        <button type="submit" aria-label="Send question to Navi AI" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary hover:opacity-90">
+        <input id="ai-question-input" type="search" aria-label="${escapeHtml(t(lang, 'askAria'))}" placeholder="${escapeHtml(t(lang, 'askPlaceholder'))}" class="flex-1 min-w-0 bg-transparent border-0 p-0 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none">
+        <button type="submit" aria-label="${escapeHtml(t(lang, 'sendAria'))}" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary hover:opacity-90">
           <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
         </button>
       </div>
@@ -1288,6 +1312,7 @@ export function renderMobileDock(state) {
   const dock = document.getElementById('mobile-bottom-dock');
   if (!dock) return;
 
+  const lang = normalizeAppLanguage(state.settings.language);
   const isSpeaking = state.speechStatus === 'speaking';
   const item = (action, icon, label, active = false, extra = '') => `
     <button
@@ -1301,17 +1326,17 @@ export function renderMobileDock(state) {
       }"
     >
       <span class="material-symbols-outlined text-title-lg" aria-hidden="true">${icon}</span>
-      <span>${label}</span>
+      <span class="truncate max-w-full">${escapeHtml(label)}</span>
     </button>
   `;
 
   dock.innerHTML = `
     <div class="grid grid-cols-5 gap-1 items-center">
-      ${item('toggle-mic', state.isListening ? 'hearing' : 'mic', state.isListening ? 'Listening' : 'Speak', state.isListening)}
-      ${item('toggle-speech', isSpeaking ? 'pause' : 'play_arrow', isSpeaking ? 'Pause' : 'Read', isSpeaking)}
-      ${item('next-heading', 'format_h2', 'Heading')}
-      ${item('toggle-ai-drawer', 'auto_awesome', 'AI', state.aiDrawerOpen)}
-      ${item('open-modal', 'tab', `Tabs (${state.tabs.length})`, state.activeModal === 'tabs', 'data-modal="tabs"')}
+      ${item('toggle-mic', state.isListening ? 'hearing' : 'mic', state.isListening ? t(lang, 'dockListening') : t(lang, 'dockSpeak'), state.isListening)}
+      ${item('toggle-speech', isSpeaking ? 'pause' : 'play_arrow', isSpeaking ? t(lang, 'dockPause') : t(lang, 'dockRead'), isSpeaking)}
+      ${item('next-heading', 'format_h2', t(lang, 'dockHeading'))}
+      ${item('toggle-ai-drawer', 'auto_awesome', t(lang, 'dockAi'), state.aiDrawerOpen)}
+      ${item('open-modal', 'tab', t(lang, 'dockTabs', { count: state.tabs.length }), state.activeModal === 'tabs', 'data-modal="tabs"')}
     </div>
   `;
 }
@@ -1327,6 +1352,7 @@ export function renderModal(state, voices = []) {
     return;
   }
 
+  const lang = normalizeAppLanguage(state.settings.language);
   layer.classList.remove('hidden');
   layer.classList.add('flex');
 
@@ -1334,28 +1360,18 @@ export function renderModal(state, voices = []) {
   let title = '';
 
   if (state.activeModal === 'voice') {
-    title = 'Speak or type a Navi command';
+    title = t(lang, 'modalVoiceTitle');
+    const samples = t(lang, 'voiceSamples');
     bodyHtml = `
       <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-        Try commands like <code>"open &lt;page or link name&gt;"</code>, <code>"click &lt;button&gt;"</code>, <code>"read overview"</code>, <code>"read buttons"</code>, <code>"read links"</code>, <code>"read images and icons"</code>, or <code>"go to wikipedia.org"</code>.
+        ${escapeHtml(t(lang, 'modalVoiceHint'))}
       </p>
       <form id="voice-command-form" class="flex gap-gutter-sm">
-        <input id="voice-command-input" type="text" autofocus placeholder="Type a voice command..." class="flex-1 min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
-        <button type="submit" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">Run</button>
+        <input id="voice-command-input" type="text" autofocus placeholder="${escapeHtml(t(lang, 'modalVoicePlaceholder'))}" class="flex-1 min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
+        <button type="submit" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">${escapeHtml(t(lang, 'modalVoiceRun'))}</button>
       </form>
       <div class="flex flex-wrap gap-gutter-xs">
-        ${[
-          'search youtube for deep sea',
-          'open video 1',
-          'video speed 1.5',
-          'skip forward 30 seconds',
-          'set timer for 10 minutes',
-          'open tiktok',
-          'open instagram',
-          'open x',
-          'practice exam',
-          'open guide',
-        ]
+        ${(Array.isArray(samples) ? samples : [])
           .map(
             (cmd) => `
           <button type="button" data-action="run-voice-sample" data-command="${escapeHtml(cmd)}" class="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm">
@@ -1366,7 +1382,7 @@ export function renderModal(state, voices = []) {
       </div>
     `;
   } else if (state.activeModal === 'settings') {
-    title = 'Accessibility, Speech & Browser Settings';
+    title = t(lang, 'modalSettingsTitle');
     const s = state.settings;
     const accents = getAvailableAccents(voices);
     const resolved = resolveBestVoice(voices, {
@@ -1374,20 +1390,29 @@ export function renderModal(state, voices = []) {
       accent: s.voiceAccent,
       gender: s.voiceGender,
     });
-    const matchDesc = describeResolvedVoice(resolved, s.voiceGender);
+    const matchDesc = describeResolvedVoice(resolved, s.voiceGender, s.voiceAccent);
 
     bodyHtml = `
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md max-h-[70vh] overflow-y-auto pr-1">
-        <label class="flex flex-col gap-1">
-          <span class="font-label text-label-md">Color theme</span>
-          <select id="set-theme" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
-            <option value="light" ${s.theme === 'light' ? 'selected' : ''}>Warm High-Contrast Light</option>
-            <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>High-Contrast Dark</option>
+        <label class="flex flex-col gap-1 sm:col-span-2">
+          <span class="font-label text-label-md">${escapeHtml(t(lang, 'appLanguageLabel'))}</span>
+          <select id="set-language" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+            ${SUPPORTED_LANGUAGES.map(
+              (l) => `<option value="${l.code}" ${lang === l.code ? 'selected' : ''}>${escapeHtml(l.nativeLabel)} (${escapeHtml(l.label)} — ${l.bcp47})</option>`
+            ).join('')}
           </select>
         </label>
 
         <label class="flex flex-col gap-1">
-          <span class="font-label text-label-md">Text zoom</span>
+          <span class="font-label text-label-md">${escapeHtml(t(lang, 'colorTheme'))}</span>
+          <select id="set-theme" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+            <option value="light" ${s.theme === 'light' ? 'selected' : ''}>${escapeHtml(t(lang, 'themeLightOpt'))}</option>
+            <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${escapeHtml(t(lang, 'themeDarkOpt'))}</option>
+          </select>
+        </label>
+
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md">${escapeHtml(t(lang, 'textZoom'))}</span>
           <select id="set-zoom" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
             ${[100, 125, 150, 175, 200]
               .map((z) => `<option value="${z}" ${s.zoom === z ? 'selected' : ''}>${z}%</option>`)
@@ -1397,20 +1422,20 @@ export function renderModal(state, voices = []) {
 
         <div class="sm:col-span-2 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
           <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
-            <h3 class="font-title text-title-md">Voice Accent &amp; Speaker Profile</h3>
+            <h3 class="font-title text-title-md">${escapeHtml(t(lang, 'voiceProfileHeading'))}</h3>
             <button
               type="button"
               data-action="test-voice-settings"
               class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm hover:opacity-95"
             >
               <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
-              <span>Test voice</span>
+              <span>${escapeHtml(t(lang, 'testVoiceBtn'))}</span>
             </button>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
             <label class="flex flex-col gap-1">
-              <span class="font-label text-label-sm">Accent / Language</span>
+              <span class="font-label text-label-sm">${escapeHtml(t(lang, 'accentLanguageLabel'))}</span>
               <select id="set-voice-accent" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
                 ${accents
                   .map(
@@ -1424,21 +1449,21 @@ export function renderModal(state, voices = []) {
             </label>
 
             <label class="flex flex-col gap-1">
-              <span class="font-label text-label-sm">Voice gender (Male / Female)</span>
+              <span class="font-label text-label-sm">${escapeHtml(t(lang, 'voiceGenderLabel'))}</span>
               <select id="set-voice-gender" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
-                <option value="any" ${s.voiceGender === 'any' ? 'selected' : ''}>Any (Auto)</option>
-                <option value="female" ${s.voiceGender === 'female' ? 'selected' : ''}>Female voice</option>
-                <option value="male" ${s.voiceGender === 'male' ? 'selected' : ''}>Male voice</option>
+                <option value="any" ${s.voiceGender === 'any' ? 'selected' : ''}>${escapeHtml(t(lang, 'genderAny'))}</option>
+                <option value="female" ${s.voiceGender === 'female' ? 'selected' : ''}>${escapeHtml(t(lang, 'genderFemale'))}</option>
+                <option value="male" ${s.voiceGender === 'male' ? 'selected' : ''}>${escapeHtml(t(lang, 'genderMale'))}</option>
               </select>
             </label>
 
             <label class="flex flex-col gap-1 sm:col-span-2">
-              <span class="font-label text-label-sm">Speech speed (0.5x to 2.0x)</span>
+              <span class="font-label text-label-sm">${escapeHtml(t(lang, 'speechSpeedLabel'))}</span>
               <select id="set-speech-rate" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
                 ${SPEECH_SPEEDS.map(
                   (rate) =>
                     `<option value="${rate}" ${Number(s.speechRate) === rate ? 'selected' : ''}>${rate}x${
-                      rate === 0.5 ? ' (Slowest)' : rate === 1.0 ? ' (Normal)' : rate === 2.0 ? ' (Fastest)' : ''
+                      rate === 0.5 ? t(lang, 'speedSlowest') : rate === 1.0 ? t(lang, 'speedNormal') : rate === 2.0 ? t(lang, 'speedFastest') : ''
                     }</option>`
                 ).join('')}
               </select>
@@ -1446,12 +1471,13 @@ export function renderModal(state, voices = []) {
           </div>
 
           <label class="flex flex-col gap-1">
-            <span class="font-label text-label-sm">Specific voice (auto-matched or manual override)</span>
+            <span class="font-label text-label-sm">${escapeHtml(t(lang, 'specificVoiceLabel'))}</span>
             <select id="set-voice" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
               ${buildVoiceOptionsMarkup(voices, {
                 accent: s.voiceAccent,
                 gender: s.voiceGender,
                 selectedURI: s.voiceURI,
+                lang,
               })}
             </select>
           </label>
@@ -1463,59 +1489,59 @@ export function renderModal(state, voices = []) {
 
         <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
           <input id="set-dyslexia" type="checkbox" ${s.dyslexiaSpacing ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
-          <span class="font-body text-body-md">Dyslexia-friendly spacing</span>
+          <span class="font-body text-body-md">${escapeHtml(t(lang, 'dyslexiaLabel'))}</span>
         </label>
 
         <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
           <input id="set-contrast-live" type="checkbox" ${s.highContrastLive ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
-          <span class="font-body text-body-md">High-contrast live web override</span>
+          <span class="font-body text-body-md">${escapeHtml(t(lang, 'highContrastLiveLabel'))}</span>
         </label>
 
         <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
           <input id="set-autoread" type="checkbox" ${s.autoReadOnLoad ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
-          <span class="font-body text-body-md">Auto-read page when opened</span>
+          <span class="font-body text-body-md">${escapeHtml(t(lang, 'autoReadLabel'))}</span>
         </label>
 
         <label class="flex items-center gap-gutter-sm min-h-11 cursor-pointer">
           <input id="set-privacy" type="checkbox" ${s.privacyShield ? 'checked' : ''} class="w-5 h-5 accent-light-primary">
-          <span class="font-body text-body-md">Privacy Tracker Shield</span>
+          <span class="font-body text-body-md">${escapeHtml(t(lang, 'privacyShieldLabel'))}</span>
         </label>
       </div>
 
       <div class="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-sm">
-        <h3 class="font-title text-title-md">AI Assistant Provider</h3>
+        <h3 class="font-title text-title-md">${escapeHtml(t(lang, 'aiProviderHeading'))}</h3>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
           <label class="flex flex-col gap-1">
-            <span class="font-label text-label-sm">Provider</span>
+            <span class="font-label text-label-sm">${escapeHtml(t(lang, 'providerLabel'))}</span>
             <select id="set-ai-provider" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
-              <option value="local" ${s.aiProvider === 'local' ? 'selected' : ''}>Local On-Device AI (No API key needed)</option>
-              <option value="ollama" ${s.aiProvider === 'ollama' ? 'selected' : ''}>Ollama (Localhost LLM)</option>
-              <option value="gemini" ${s.aiProvider === 'gemini' ? 'selected' : ''}>Google Gemini API</option>
-              <option value="openai" ${s.aiProvider === 'openai' ? 'selected' : ''}>OpenAI-Compatible API</option>
+              <option value="local" ${s.aiProvider === 'local' ? 'selected' : ''}>${escapeHtml(t(lang, 'providerLocal'))}</option>
+              <option value="ollama" ${s.aiProvider === 'ollama' ? 'selected' : ''}>${escapeHtml(t(lang, 'providerOllama'))}</option>
+              <option value="gemini" ${s.aiProvider === 'gemini' ? 'selected' : ''}>${escapeHtml(t(lang, 'providerGemini'))}</option>
+              <option value="openai" ${s.aiProvider === 'openai' ? 'selected' : ''}>${escapeHtml(t(lang, 'providerOpenai'))}</option>
             </select>
           </label>
           <label class="flex flex-col gap-1">
-            <span class="font-label text-label-sm">Model (optional)</span>
-            <input id="set-ai-model" type="text" value="${escapeHtml(s.aiModel)}" placeholder="e.g. llama3.2 or gemini-2.5-flash" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+            <span class="font-label text-label-sm">${escapeHtml(t(lang, 'modelLabel'))}</span>
+            <input id="set-ai-model" type="text" value="${escapeHtml(s.aiModel)}" placeholder="e.g. gemini-3.5-flash-lite or llama3.2" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
           </label>
           <label class="flex flex-col gap-1">
-            <span class="font-label text-label-sm">API Key (if cloud provider)</span>
-            <input id="set-ai-key" type="password" value="${escapeHtml(s.aiApiKey)}" placeholder="Stored locally on device" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
+            <span class="font-label text-label-sm">${escapeHtml(t(lang, 'apiKeyLabel'))}</span>
+            <input id="set-ai-key" type="password" value="${escapeHtml(s.aiApiKey)}" placeholder="${escapeHtml(t(lang, 'apiKeyPlaceholder'))}" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
           </label>
           <label class="flex flex-col gap-1">
-            <span class="font-label text-label-sm">Custom Endpoint (optional)</span>
+            <span class="font-label text-label-sm">${escapeHtml(t(lang, 'endpointLabel'))}</span>
             <input id="set-ai-endpoint" type="text" value="${escapeHtml(s.aiEndpoint)}" placeholder="http://127.0.0.1:11434" class="min-h-11 px-gutter-md rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline">
           </label>
         </div>
       </div>
 
       <div class="flex justify-end gap-gutter-sm pt-gutter-sm">
-        <button type="button" data-action="close-modal" class="min-h-11 px-gutter-lg rounded-full border border-light-outline dark:border-dark-outline font-label text-label-md">Cancel</button>
-        <button type="button" data-action="save-settings" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">Save preferences</button>
+        <button type="button" data-action="close-modal" class="min-h-11 px-gutter-lg rounded-full border border-light-outline dark:border-dark-outline font-label text-label-md">${escapeHtml(t(lang, 'cancel'))}</button>
+        <button type="button" data-action="save-settings" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">${escapeHtml(t(lang, 'savePreferences'))}</button>
       </div>
     `;
   } else if (state.activeModal === 'bookmarks') {
-    title = `Bookmarks (${state.bookmarks.length})`;
+    title = t(lang, 'bookmarksTitle', { count: state.bookmarks.length });
     bodyHtml = state.bookmarks.length
       ? `<div class="flex flex-col gap-gutter-xs max-h-[55vh] overflow-y-auto">
           ${state.bookmarks
@@ -1533,9 +1559,9 @@ export function renderModal(state, voices = []) {
             )
             .join('')}
         </div>`
-      : `<p class="font-body text-body-md">No bookmarks saved yet. Select the bookmark button in the toolbar to save any webpage.</p>`;
+      : `<p class="font-body text-body-md">${escapeHtml(t(lang, 'noBookmarks'))}</p>`;
   } else if (state.activeModal === 'history') {
-    title = `Recent History (${state.historyEntries.length})`;
+    title = t(lang, 'historyTitle', { count: state.historyEntries.length });
     bodyHtml = state.historyEntries.length
       ? `<div class="flex flex-col gap-gutter-xs max-h-[55vh] overflow-y-auto">
           ${state.historyEntries
@@ -1549,26 +1575,26 @@ export function renderModal(state, voices = []) {
             )
             .join('')}
         </div>`
-      : `<p class="font-body text-body-md">No browsing history recorded in this session yet.</p>`;
+      : `<p class="font-body text-body-md">${escapeHtml(t(lang, 'noHistory'))}</p>`;
   } else if (state.activeModal === 'tabs') {
-    title = `Open Tabs (${state.tabs.length})`;
+    title = t(lang, 'tabsTitle', { count: state.tabs.length });
     bodyHtml = `
       <div class="flex flex-col gap-gutter-xs max-h-[55vh] overflow-y-auto">
         ${state.tabs
           .map(
-            (t) => `
+            (tItem) => `
           <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-md ${
-            t.id === state.activeTabId
+            tItem.id === state.activeTabId
               ? 'bg-light-surface-container dark:bg-dark-surface-container border-2 border-light-primary dark:border-dark-primary'
               : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant'
           }">
-            <button type="button" data-action="switch-tab" data-tab-id="${escapeHtml(t.id)}" class="flex-1 text-left min-w-0">
-              <div class="font-title text-title-md truncate">${escapeHtml(t.title)}</div>
-              <div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">${escapeHtml(t.url)}</div>
+            <button type="button" data-action="switch-tab" data-tab-id="${escapeHtml(tItem.id)}" class="flex-1 text-left min-w-0">
+              <div class="font-title text-title-md truncate">${escapeHtml(tItem.title)}</div>
+              <div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">${escapeHtml(tItem.url)}</div>
             </button>
             ${
               state.tabs.length > 1
-                ? `<button type="button" data-action="close-tab" data-tab-id="${escapeHtml(t.id)}" aria-label="Close ${escapeHtml(t.title)}" class="w-10 h-10 rounded-full flex items-center justify-center">
+                ? `<button type="button" data-action="close-tab" data-tab-id="${escapeHtml(tItem.id)}" aria-label="Close ${escapeHtml(tItem.title)}" class="w-10 h-10 rounded-full flex items-center justify-center">
                     <span class="material-symbols-outlined text-title-md" aria-hidden="true">close</span>
                   </button>`
                 : ''
@@ -1579,30 +1605,32 @@ export function renderModal(state, voices = []) {
       </div>
       <div class="flex gap-gutter-sm pt-gutter-sm">
         <button type="button" data-action="new-tab" class="flex-1 min-h-11 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">
-          + Open new tab
+          ${escapeHtml(t(lang, 'openNewTabBtn'))}
         </button>
       </div>
     `;
   } else if (state.activeModal === 'guide') {
-    title = 'Voice & Keyboard Navigation Guide';
+    title = t(lang, 'guideTitle');
+    const guideSections = getNavigationGuideSections(lang);
     bodyHtml = `
       <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
         <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          Use Arrow keys, single-letter shortcuts, or natural voice commands to browse, study PDFs/PowerPoint, and take exams.
+          ${escapeHtml(t(lang, 'guideIntro'))}
         </p>
         <div class="flex gap-gutter-xs">
           <button type="button" data-action="speak-guide" class="inline-flex items-center gap-1 min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm">
             <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
-            <span>Hear guide</span>
+            <span>${escapeHtml(t(lang, 'hearGuide'))}</span>
           </button>
           <button type="button" data-action="navigate-link" data-url="navi://guide" class="inline-flex items-center gap-1 min-h-10 px-gutter-md rounded-full border border-light-outline dark:border-dark-outline font-label text-label-sm">
-            Open full page
+            ${escapeHtml(t(lang, 'openFullPage'))}
           </button>
         </div>
       </div>
       <div class="flex flex-col gap-gutter-md max-h-[60vh] overflow-y-auto pr-1">
-        ${NAVIGATION_GUIDE_SECTIONS.map(
-          (sec) => `
+        ${guideSections
+          .map(
+            (sec) => `
           <section class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
             <h3 class="font-title text-title-md text-light-primary dark:text-dark-primary">${escapeHtml(sec.title)}</h3>
             <ul class="flex flex-col gap-gutter-xs">
@@ -1617,7 +1645,8 @@ export function renderModal(state, voices = []) {
                 .join('')}
             </ul>
           </section>`
-        ).join('')}
+          )
+          .join('')}
       </div>
     `;
   }

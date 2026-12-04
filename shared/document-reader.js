@@ -163,7 +163,7 @@ export function parseLegacyPptBuffer(arrayBuffer, fileName) {
   const chunks = utf16Raw
     .split(/[\x00-\x08\x0B-\x1F\uFFFD]+/)
     .map(cleanText)
-    .filter((s) => s.length >= 12 && /[a-zA-Z]{3,}/.test(s) && !/^[\x00-\x7F]*Root Entry/.test(s));
+    .filter((s) => s.length >= 10 && /[a-zA-Z\u1200-\u137F]{3,}/.test(s) && !/^[\x00-\x7F]*Root Entry/.test(s));
 
   const uniqueChunks = [...new Set(chunks)].slice(0, 120);
   const title = fileName.replace(/\.ppt$/i, '');
@@ -274,7 +274,7 @@ export async function parsePdfBuffer(arrayBuffer, fileName, pdfjsLib) {
     for (const line of lines) {
       allPageLines.push(line);
       paraBuf.push(line);
-      if (/[.!?]$/.test(line) && paraBuf.join(' ').length >= 160) {
+      if (/[.!?።፧]$/.test(line) && paraBuf.join(' ').length >= 120) {
         flushPara();
       }
     }

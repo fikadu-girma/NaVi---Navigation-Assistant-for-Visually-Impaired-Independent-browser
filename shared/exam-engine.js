@@ -1,11 +1,18 @@
 /**
- * Online & Offline Voice-Guided Exam Engine for Navi Browser.
+ * Multilingual Online & Offline Voice-Guided Exam Engine for Navi Browser.
+ * Supports English (en), Amharic (am), and Afaan Oromo (om).
  * Extracts ordered questions from HTML exam pages, JSON/text/PDF exams,
  * or generated study quizzes from PDF books & PowerPoint decks.
  */
 
+import { normalizeAppLanguage } from './i18n.js';
+
 function cleanText(t) {
   return (t || '').replace(/\s+/g, ' ').trim();
+}
+
+function hasEthiopic(t) {
+  return /[\u1200-\u137F]/.test(t || '');
 }
 
 function resolveActionUrl(rawAction, pageUrl) {
@@ -45,7 +52,6 @@ export function extractExamFromDocument(doc, pageUrl) {
   const questions = [];
   const usedInputs = new Set();
 
-  // 1. Structured question containers & ARIA radiogroups / listitems
   const containers = [
     ...doc.querySelectorAll(
       'fieldset, [role="radiogroup"], [role="listitem"], .question, .que, [data-question], .quiz-question, .exam-question, .form-group'
@@ -68,7 +74,6 @@ export function extractExamFromDocument(doc, pageUrl) {
 
     if (radios.length === 0 && checkboxes.length === 0 && !textInput) continue;
 
-    // Avoid outer listitem duplicating an inner radiogroup already processed, or vice-versa
     const prompt = getPromptFromContainer(doc, box);
     if (!prompt) continue;
 
@@ -137,7 +142,6 @@ export function extractExamFromDocument(doc, pageUrl) {
     }
   }
 
-  // 2. Fallback: group uncollected <input type="radio" name="..."> by name
   const remainingRadios = [...doc.querySelectorAll('input[type="radio"]')].filter((el) => !usedInputs.has(el));
   const byName = new Map();
   for (const r of remainingRadios) {
@@ -199,13 +203,26 @@ export function extractExamFromDocument(doc, pageUrl) {
   };
 }
 
+const ETHIOPIC_OPT_TO_LATIN = {
+  ሀ: 'A',
+  ለ: 'B',
+  ሐ: 'C',
+  መ: 'D',
+};
+
+function mapOptionKey(rawKey) {
+  const k = String(rawKey || '').trim();
+  if (ETHIOPIC_OPT_TO_LATIN[k]) return ETHIOPIC_OPT_TO_LATIN[k];
+  return k.toUpperCase();
+}
+
 /**
  * Parse plain text, Markdown, or PDF-extracted exam papers into structured ordered questions.
+ * Supports English, Amharic (ጥያቄ / ሀ-መ / መልስ), and Afaan Oromo (Gaaffii / A-D / Deebii).
  */
 export function extractExamFromText(title, rawText, url = 'navi://offline-exam') {
   if (!rawText) return null;
 
-  // Check if JSON exam format
   const trimmed = rawText.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
@@ -250,8 +267,10 @@ export function extractExamFromText(title, rawText, url = 'navi://offline-exam')
   let current = null;
 
   for (const line of lines) {
-    const qMatch = line.match(/^(?:Question\s+|Q\.?\s*)?(\d+)[.):]\s+(.+)$/i);
-    const optMatch = line.match(/^\(?([A-Da-d])\)\s+(.+)$/) || line.match(/^([A-Da-d])[.):]\s+(.+)$/);
+    const qMatch = line.match(/^(?:Question\s+|Q\.?\s*|ጥያቄ\s+|Gaaffii\s+)?(\d+)[.):፦]\s+(.+)$/i);
+    const optMatch =
+      line.match(/^\(?([A-Da-dሀለሐመ])\)\s+(.+)$/) ||
+      line.match(/^([A-Da-dሀለሐመ])[.):፦]\s+(.+)$/);
 
     if (qMatch && !optMatch) {
       if (current) questions.push(current);
@@ -271,7 +290,7 @@ export function extractExamFromText(title, rawText, url = 'navi://offline-exam')
 
     if (optMatch && current) {
       current.type = 'mcq';
-      const key = optMatch[1].toUpperCase();
+      const key = mapOptionKey(optMatch[1]);
       current.options.push({
         key,
         label: cleanText(optMatch[2]),
@@ -280,9 +299,10 @@ export function extractExamFromText(title, rawText, url = 'navi://offline-exam')
       continue;
     }
 
-    const ansKeyMatch = line.match(/^(?:Answer|Correct)\s*:\s*([A-Da-d]|.+)$/i);
+    const ansKeyMatch = line.match(/^(?:Answer|Correct|መልስ|ትክክለኛ መልስ|Deebii)\s*[:፦]\s*([A-Da-dሀለሐመ]|.+)$/i);
     if (ansKeyMatch && current) {
-      current.correctAnswer = cleanText(ansKeyMatch[1]);
+      const val = cleanText(ansKeyMatch[1]);
+      current.correctAnswer = /^[A-Da-dሀለሐመ]$/.test(val) ? mapOptionKey(val) : val;
     }
   }
 
@@ -301,46 +321,68 @@ export function extractExamFromText(title, rawText, url = 'navi://offline-exam')
 
 /**
  * Generates an interactive study quiz from an opened PDF book, PowerPoint deck, or web article.
+ * Works with English, Amharic (Ethiopic), and Afaan Oromo content.
  */
-export function generateStudyQuizFromPage(page) {
-  const paras = (page?.blocks || []).filter((b) => b.type === 'paragraph' && b.text.length > 60);
+export function generateStudyQuizFromPage(page, lang = 'en') {
+  const code = normalizeAppLanguage(lang);
+  const paras = (page?.blocks || []).filter(
+    (b) => b.type === 'paragraph' && b.text.length > (hasEthiopic(b.text) ? 25 : 60)
+  );
   if (paras.length === 0) return null;
 
   const questions = [];
   const candidateSentences = [];
 
   for (const p of paras) {
-    const sents = p.text.split(/(?<=[.!?])\s+/).filter((s) => s.length > 45 && s.length < 210);
+    const sents = p.text
+      .split(/(?<=[.!?።፧])\s+/)
+      .filter((s) => s.length > (hasEthiopic(s) ? 20 : 45) && s.length < 220);
     for (const s of sents) {
       candidateSentences.push({ sentence: s, section: p.sectionTitle || page.title });
     }
   }
 
-  const pickDistractors = (correctWord) => {
-    const pool = ['photosynthesis', 'bioluminescence', 'accessibility', 'navigation', 'wavelength', 'architecture', 'algorithm', 'spectrum', 'ecosystem', 'radiation']
-      .filter((w) => w !== correctWord.toLowerCase());
-    return pool.slice(0, 3).map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+  const pickDistractors = (correctWord, sentenceIsEthiopic) => {
+    const pool = sentenceIsEthiopic
+      ? ['ብርሃን', 'ባሕር', 'ተደራሽነት', 'መረጃ', 'ቴክኖሎጂ', 'ሳይንስ', 'ትምህርት', 'ተፈጥሮ']
+      : code === 'om'
+      ? ['ifaa', 'galaana', 'dhaqqabummaa', 'odeeffannoo', 'teeknooloojii', 'saayinsii', 'barnoota', 'uumama']
+      : ['photosynthesis', 'bioluminescence', 'accessibility', 'navigation', 'wavelength', 'architecture', 'algorithm', 'spectrum', 'ecosystem', 'radiation'];
+    return pool
+      .filter((w) => w.toLowerCase() !== correctWord.toLowerCase())
+      .slice(0, 3)
+      .map((w) => (hasEthiopic(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)));
   };
 
   for (let i = 0; i < Math.min(5, candidateSentences.length); i++) {
     const { sentence, section } = candidateSentences[i];
-    const words = sentence.match(/\b[A-Za-z]{6,}\b/g) || [];
-    const targetWord = words.find((w) => !['because', 'through', 'between', 'within', 'during', 'another'].includes(w.toLowerCase()));
+    const isEth = hasEthiopic(sentence);
+    const words = isEth
+      ? sentence.match(/[\u1200-\u137F]{3,}/g) || []
+      : sentence.match(/\b[A-Za-z']{6,}\b/g) || [];
+    const skipList = ['because', 'through', 'between', 'within', 'during', 'another', 'akkasumas', 'keessatti', 'irratti'];
+    const targetWord = words.find((w) => !skipList.includes(w.toLowerCase()));
     if (!targetWord) continue;
 
-    const blanked = sentence.replace(new RegExp(`\\b${targetWord}\\b`), '_____');
-    const distractors = pickDistractors(targetWord);
+    const blanked = sentence.replace(targetWord, '_____');
+    const distractors = pickDistractors(targetWord, isEth);
     const rawOptions = [targetWord, ...distractors];
-    // Deterministic rotation by index
     const shift = i % rawOptions.length;
     const rotated = [...rawOptions.slice(shift), ...rawOptions.slice(0, shift)];
     const correctIdx = rotated.indexOf(targetWord);
     const correctKey = String.fromCharCode(65 + correctIdx);
 
+    const prompt =
+      code === 'am'
+        ? `ከ ${section}፦ ዓረፍተ ነገሩን ያሟሉ — "${blanked}"`
+        : code === 'om'
+        ? `${section} irraa: Hima kana guuti — "${blanked}"`
+        : `From ${section}: Complete this study concept — "${blanked}"`;
+
     questions.push({
       index: questions.length + 1,
       id: `q-${questions.length + 1}`,
-      prompt: `From ${section}: Complete this study concept — "${blanked}"`,
+      prompt,
       type: 'mcq',
       inputName: `study-q-${questions.length + 1}`,
       options: rotated.map((opt, idx) => ({
@@ -356,8 +398,11 @@ export function generateStudyQuizFromPage(page) {
 
   if (questions.length === 0) return null;
 
+  const titlePrefix =
+    code === 'am' ? 'የጥናት ፈተና፦ ' : code === 'om' ? 'Qormaata Qo\'annoo: ' : 'Study Quiz: ';
+
   return {
-    title: `Study Quiz: ${page.title}`,
+    title: `${titlePrefix}${page.title}`,
     url: `navi://study-quiz`,
     isOffline: true,
     questions,
@@ -366,8 +411,36 @@ export function generateStudyQuizFromPage(page) {
   };
 }
 
-export function formatQuestionForSpeech(question, totalQuestions) {
-  if (!question) return 'No question selected.';
+export function formatQuestionForSpeech(question, totalQuestions, lang = 'en') {
+  const code = normalizeAppLanguage(lang);
+  if (!question) {
+    if (code === 'am') return 'ምንም ጥያቄ አልተመረጠም።';
+    if (code === 'om') return 'Gaaffiin hin filatamne.';
+    return 'No question selected.';
+  }
+
+  if (code === 'am') {
+    const header = `ጥያቄ ${question.index} ከ ${totalQuestions}፦ ${question.prompt}`;
+    if (question.options && question.options.length > 0) {
+      const opts = question.options.map((o) => `ምርጫ ${o.key}፦ ${o.label}`).join('። ');
+      const status = question.confirmed ? ` አሁን የተመዘገበ መልስ፦ ${question.selectedAnswer}።` : '';
+      return `${header}። ${opts}።${status} መልስ እና ምርጫዎን ይናገሩ፣ ለምሳሌ መልስ A።`;
+    }
+    const status = question.confirmed ? ` አሁን የተመዘገበ መልስ፦ ${question.selectedAnswer}።` : '';
+    return `${header}።${status} መልስ እና የእርስዎን መልስ ይናገሩ።`;
+  }
+
+  if (code === 'om') {
+    const header = `Gaaffii ${question.index} / ${totalQuestions}: ${question.prompt}`;
+    if (question.options && question.options.length > 0) {
+      const opts = question.options.map((o) => `Filannoo ${o.key}: ${o.label}`).join('. ');
+      const status = question.confirmed ? ` Deebii amma galmaa'e: ${question.selectedAnswer}.` : '';
+      return `${header}. ${opts}.${status} Deebii fi filannoo kee dubbadhu, fakkeenyaaf deebii A.`;
+    }
+    const status = question.confirmed ? ` Deebii amma galmaa'e: ${question.selectedAnswer}.` : '';
+    return `${header}.${status} Deebii kee dubbadhu.`;
+  }
+
   const header = `Question ${question.index} of ${totalQuestions}: ${question.prompt}`;
   if (question.options && question.options.length > 0) {
     const opts = question.options.map((o) => `Option ${o.key}: ${o.label}`).join('. ');
@@ -382,9 +455,39 @@ export function formatQuestionForSpeech(question, totalQuestions) {
   return `${header}.${status} Say answer followed by your response.`;
 }
 
-export function formatExamReviewSpeech(exam) {
-  if (!exam?.questions?.length) return 'No exam questions available.';
+export function formatExamReviewSpeech(exam, lang = 'en') {
+  const code = normalizeAppLanguage(lang);
+  if (!exam?.questions?.length) {
+    if (code === 'am') return 'ምንም የፈተና ጥያቄዎች የሉም።';
+    if (code === 'om') return 'Gaaffileen qormaataa hin jiran.';
+    return 'No exam questions available.';
+  }
   const answeredCount = exam.questions.filter((q) => q.confirmed).length;
+
+  if (code === 'am') {
+    const summary = exam.questions
+      .map((q) => {
+        if (!q.confirmed) return `ጥያቄ ${q.index}፦ ገና አልተመለሰም`;
+        const opt = q.options?.find((o) => o.key === q.selectedAnswer || o.value === q.selectedAnswer);
+        const ansDesc = opt ? `ምርጫ ${opt.key}፣ ${opt.label}` : q.selectedAnswer;
+        return `ጥያቄ ${q.index}፦ ${ansDesc}`;
+      })
+      .join('። ');
+    return `የ${exam.title} ግምገማ። ${answeredCount} ከ ${exam.questions.length} ጥያቄዎች ተመልሰዋል። ${summary}። ዝግጁ ሲሆኑ ፈተናውን አስገባ ይበሉ።`;
+  }
+
+  if (code === 'om') {
+    const summary = exam.questions
+      .map((q) => {
+        if (!q.confirmed) return `Gaaffii ${q.index}: hin deebi'in`;
+        const opt = q.options?.find((o) => o.key === q.selectedAnswer || o.value === q.selectedAnswer);
+        const ansDesc = opt ? `Filannoo ${opt.key}, ${opt.label}` : q.selectedAnswer;
+        return `Gaaffii ${q.index}: ${ansDesc}`;
+      })
+      .join('. ');
+    return `Ilaalcha qormaata ${exam.title}. Gaaffilee ${answeredCount} / ${exam.questions.length} deebi'aniiru. ${summary}. Yeroo qophooftu qormaata ergi jedhi.`;
+  }
+
   const summary = exam.questions
     .map((q) => {
       if (!q.confirmed) return `Question ${q.index}: not answered yet`;
@@ -396,7 +499,8 @@ export function formatExamReviewSpeech(exam) {
   return `Exam review for ${exam.title}. ${answeredCount} of ${exam.questions.length} questions answered. ${summary}. Say submit exam when ready.`;
 }
 
-export function gradeAndSummarizeSubmission(exam) {
+export function gradeAndSummarizeSubmission(exam, lang = 'en') {
+  const code = normalizeAppLanguage(lang);
   const total = exam.questions.length;
   const answered = exam.questions.filter((q) => q.confirmed).length;
   let gradable = 0;
@@ -414,83 +518,98 @@ export function gradeAndSummarizeSubmission(exam) {
   }
 
   const submittedAt = new Date().toISOString();
-  const scoreLine = gradable > 0 ? ` Score: ${correct} out of ${gradable} correct.` : '';
+  const timeStr = new Date(submittedAt).toLocaleTimeString();
+
+  let spokenReceipt;
+  if (code === 'am') {
+    const scoreLine = gradable > 0 ? ` ውጤት፦ ${correct} ከ ${gradable} ትክክል።` : '';
+    spokenReceipt = `ፈተናው በ${timeStr} በተሳካ ሁኔታ ገብቷል። ${answered} ከ ${total} መልሶች ተመዝግበዋል።${scoreLine}`;
+  } else if (code === 'om') {
+    const scoreLine = gradable > 0 ? ` Qabxii: ${correct} / ${gradable} sirrii.` : '';
+    spokenReceipt = `Qormaanni sa'aatii ${timeStr} irratti milkaa'inaan ergameera. Deebiiwwan ${answered} / ${total} galmaa'aniiru.${scoreLine}`;
+  } else {
+    const scoreLine = gradable > 0 ? ` Score: ${correct} out of ${gradable} correct.` : '';
+    spokenReceipt = `Exam submitted successfully at ${timeStr}. Recorded ${answered} of ${total} answers.${scoreLine}`;
+  }
+
   return {
     submittedAt,
     answered,
     total,
     gradable,
     correct,
-    spokenReceipt: `Exam submitted successfully at ${new Date(submittedAt).toLocaleTimeString()}. Recorded ${answered} of ${total} answers.${scoreLine}`,
+    spokenReceipt,
   };
 }
 
 /**
- * Parses spoken responses during an active Exam session.
+ * Parses spoken responses during an active Exam session (English, Amharic, Afaan Oromo).
  */
 export function parseExamVoiceReply(transcript, currentQuestion, hasPendingAnswer = false, pendingSubmit = false) {
   const raw = cleanText(transcript);
-  const text = raw.toLowerCase().replace(/[.!?]+$/g, '').trim();
+  const text = raw.toLowerCase().replace(/[።፧.!?]+$/g, '').trim();
   if (!text) return null;
 
   if (pendingSubmit) {
-    if (/^(confirm|confirm submit|yes|yes submit|submit|submit exam|finalize)$/.test(text)) {
+    if (/^(confirm|confirm submit|yes|yes submit|submit|submit exam|finalize|አረጋግጥ|ማስገባቱን አረጋግጥ|አዎ|አዎ አስገባ|ላክ|mirkaneessi|erguu mirkaneessi|eeyyee|ergi)$/.test(text)) {
       return { intent: 'exam_confirm_submit' };
     }
-    if (/^(cancel|no|wait|go back|review|change)$/.test(text)) {
+    if (/^(cancel|no|wait|go back|review|change|ሰርዝ|አይ|ተመለስ|ቀይር|haqi|lakki|duubatti|jijjiiri)$/.test(text)) {
       return { intent: 'exam_cancel_submit' };
     }
   }
 
   if (hasPendingAnswer) {
-    if (/^(confirm|confirm answer|yes|yes confirm|save|save answer|record|record it|correct|that is right)$/.test(text)) {
+    if (/^(confirm|confirm answer|yes|yes confirm|save|save answer|record|record it|correct|that is right|አረጋግጥ|መልሱን አረጋግጥ|አዎ|አስቀምጥ|ትክክል ነው|mirkaneessi|deebii mirkaneessi|eeyyee|olkaa'i|sirriidha)$/.test(text)) {
       return { intent: 'exam_confirm_answer' };
     }
-    if (/^(cancel|no|change|change answer|retry|try again|wrong|clear)$/.test(text)) {
+    if (/^(cancel|no|change|change answer|retry|try again|wrong|clear|ሰርዝ|አይ|መልስ ቀይር|ቀይር|እንደገና|haqi|lakki|deebii jijjiiri|jijjiiri)$/.test(text)) {
       return { intent: 'exam_cancel_answer' };
     }
   }
 
-  if (/^(repeat|repeat question|read question|read again)$/.test(text)) {
+  if (/^(repeat|repeat question|read question|read again|ድገም|ጥያቄውን ድገም|ጥያቄውን አንብብ|irra deebi'i|gaaffii dubbisi)$/.test(text)) {
     return { intent: 'exam_repeat' };
   }
-  if (/^(next|next question|skip question)$/.test(text)) {
+  if (/^(next|next question|skip question|ቀጣይ|ቀጣይ ጥያቄ|gaaffii itti aanu|itti aanu)$/.test(text)) {
     return { intent: 'exam_next' };
   }
-  if (/^(previous|prev|previous question|last question)$/.test(text)) {
+  if (/^(previous|prev|previous question|last question|ቀዳሚ|ቀዳሚ ጥያቄ|gaaffii darbe|darbe)$/.test(text)) {
     return { intent: 'exam_prev' };
   }
-  if (/^(review|review answers|read my answers|check answers)$/.test(text)) {
+  if (/^(review|review answers|read my answers|check answers|ገምግም|መልሶችን ገምግም|deebiiwwan ilaali|ilaali)$/.test(text)) {
     return { intent: 'exam_review' };
   }
-  if (/^(submit|submit exam|finish exam|done with exam)$/.test(text)) {
+  if (/^(submit|submit exam|finish exam|done with exam|አስገባ|ፈተናውን አስገባ|ጨርሻለሁ|ergi|qormaata ergi|xumureera)$/.test(text)) {
     return { intent: 'exam_request_submit' };
   }
-  if (/^(exit exam|close exam|stop exam)$/.test(text)) {
+  if (/^(exit exam|close exam|stop exam|ከፈተና ውጣ|ፈተና ዝጋ|qormaata keessaa bahi|qormaata dhaabi)$/.test(text)) {
     return { intent: 'exam_exit' };
   }
 
-  const gotoMatch = text.match(/^(?:go to |open )?question\s*#?(\d+)$/);
+  const gotoMatch = text.match(/^(?:go to |open |ወደ |gara )?(?:question|ጥያቄ|gaaffii)\s*#?(\d+)$/);
   if (gotoMatch) {
     return { intent: 'exam_goto', index: Number(gotoMatch[1]) - 1 };
   }
 
-  // Answer extraction: "answer A", "option B", "choose C", "my answer is ...", or bare "A"/"B"/"C"/"D"
-  const optExplicit = text.match(/^(?:answer|option|choose|select|pick|it is|i choose)?\s*(?:option\s*)?([a-d])$/i);
+  const optExplicit = text.match(
+    /^(?:answer|option|choose|select|pick|it is|i choose|መልስ|ምርጫ|deebii|filannoo)?\s*(?:option\s*|ምርጫ\s*|filannoo\s*)?([a-dሀለሐመ])$/i
+  );
   if (optExplicit && currentQuestion?.options?.length) {
-    const key = optExplicit[1].toUpperCase();
+    const key = mapOptionKey(optExplicit[1]);
     const found = currentQuestion.options.find((o) => o.key === key);
     if (found) {
       return { intent: 'exam_propose_answer', answer: found.key, label: `Option ${found.key}: ${found.label}` };
     }
   }
 
-  const answerPhrase = raw.match(/^(?:my answer is|the answer is|answer|reply|write|type)\s+(.+)$/i);
+  const answerPhrase = raw.match(/^(?:my answer is|the answer is|answer|reply|write|type|መልሴ|መልስ|deebiin koo|deebii)\s+(.+)$/i);
   if (answerPhrase) {
     const ans = cleanText(answerPhrase[1]);
     if (currentQuestion?.options?.length) {
+      const mappedKey = /^[a-dሀለሐመ]$/i.test(ans) ? mapOptionKey(ans) : ans;
       const matchedOpt = currentQuestion.options.find(
-        (o) => o.label.toLowerCase().includes(ans.toLowerCase()) || o.key.toLowerCase() === ans.toLowerCase()
+        (o) => o.label.toLowerCase().includes(ans.toLowerCase()) || o.key.toLowerCase() === mappedKey.toLowerCase()
       );
       if (matchedOpt) {
         return { intent: 'exam_propose_answer', answer: matchedOpt.key, label: `Option ${matchedOpt.key}: ${matchedOpt.label}` };
@@ -499,7 +618,6 @@ export function parseExamVoiceReply(transcript, currentQuestion, hasPendingAnswe
     return { intent: 'exam_propose_answer', answer: ans, label: ans };
   }
 
-  // If short-answer question and user spoke a direct phrase (not matching browser chrome commands)
   if (currentQuestion?.type === 'text' && !/^(go back|stop|pause|dark mode|light mode|new tab|close tab)/.test(text)) {
     return { intent: 'exam_propose_answer', answer: raw, label: raw };
   }

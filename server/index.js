@@ -2,7 +2,10 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getExternalAiDefaults, handleExternalAI, loadEnvFile } from '../shared/external-ai.js';
 import { fetchAndExtractPage, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
+
+loadEnvFile();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -74,14 +77,37 @@ export function startCompanionServer(port = PORT) {
       return;
     }
 
+    if (reqUrl.pathname === '/api/ai-defaults') {
+      sendJson(res, 200, getExternalAiDefaults());
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/ask-ai' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const answer = await handleExternalAI(payload);
+          sendJson(res, 200, { ok: true, answer });
+        } catch (err) {
+          sendJson(res, 502, { ok: false, error: err.message || 'AI request failed.' });
+        }
+      });
+      return;
+    }
+
     if (reqUrl.pathname === '/api/fetch') {
       const target = reqUrl.searchParams.get('url');
+      const lang = reqUrl.searchParams.get('lang') || 'en';
       if (!target || !/^https?:\/\//i.test(target)) {
         sendJson(res, 400, { ok: false, error: 'A valid http/https url parameter is required.' });
         return;
       }
       try {
-        const page = await fetchAndExtractPage(target);
+        const page = await fetchAndExtractPage(target, { lang });
         sendJson(res, 200, { ok: true, page });
       } catch (err) {
         sendJson(res, 502, { ok: false, error: err.message || 'Unable to load webpage.' });
@@ -91,8 +117,9 @@ export function startCompanionServer(port = PORT) {
 
     if (reqUrl.pathname === '/api/search') {
       const query = reqUrl.searchParams.get('q') || '';
+      const lang = reqUrl.searchParams.get('lang') || 'en';
       try {
-        const results = await searchWeb(query);
+        const results = await searchWeb(query, fetch, lang);
         sendJson(res, 200, { ok: true, results });
       } catch (err) {
         sendJson(res, 502, { ok: false, error: err.message || 'Search failed.' });
@@ -103,8 +130,9 @@ export function startCompanionServer(port = PORT) {
     if (reqUrl.pathname === '/api/search-social') {
       const platform = reqUrl.searchParams.get('platform') || 'youtube';
       const query = reqUrl.searchParams.get('q') || '';
+      const lang = reqUrl.searchParams.get('lang') || 'en';
       try {
-        const results = await searchSocialPlatform(platform, query);
+        const results = await searchSocialPlatform(platform, query, fetch, lang);
         sendJson(res, 200, { ok: true, results });
       } catch (err) {
         sendJson(res, 502, { ok: false, error: err.message || 'Social search failed.' });

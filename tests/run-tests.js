@@ -15,7 +15,19 @@ import {
   parseVoiceCommand,
   summarizePage,
 } from '../shared/ai-engine.js';
-import { buildGuidePage, buildHomePage, buildPracticeExamPage, buildSearchResultsPage, buildWelcomePage, buildYouTubeSearchPage, NAVIGATION_GUIDE_SECTIONS } from '../shared/default-pages.js';
+import {
+  buildGuidePage,
+  buildHomePage,
+  buildPracticeExamPage,
+  buildSearchResultsPage,
+  buildWelcomePage,
+  buildYouTubeSearchPage,
+  getNavigationGuideSections,
+  getQuickSites,
+  NAVIGATION_GUIDE_SECTIONS,
+} from '../shared/default-pages.js';
+import { getLanguageMeta, normalizeAppLanguage, SUPPORTED_LANGUAGES, t, TRANSLATIONS } from '../shared/i18n.js';
+import { DEFAULT_GEMINI_MODEL, handleExternalAI } from '../shared/external-ai.js';
 import { parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
 import {
   extractExamFromDocument,
@@ -31,9 +43,12 @@ import {
   inferVoiceGender,
   MAX_SPEECH_SPEED,
   MIN_SPEECH_SPEED,
+  prepareSpeechPayload,
   resolveBestVoice,
   SPEECH_SPEEDS,
+  transliterateEthiopicToPhonetic,
 } from '../src/engines/tts.js';
+import { mapLanguageToRecognitionLocale } from '../src/engines/voice.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -417,11 +432,38 @@ startxref
     });
     assert.equal(submitRes.ok, true);
     assert.ok(submitRes.confirmationSummary.includes('Score: 1/1'));
-    console.log('PASS: Live HTTP online exam fetch & POST submission round-trip works end-to-end');
-    passed += 1;
+  console.log('PASS: Live HTTP online exam fetch & POST submission round-trip works end-to-end');
+  passed += 1;
   } finally {
     examServer.close();
   }
+
+  // External Gemini AI helper test (mocked HTTP) across en, am, om
+  let seenUrl = '';
+  let seenBody = '';
+  const mockGeminiFetch = async (url, init) => {
+    seenUrl = url;
+    seenBody = init.body;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'Mock Gemini reply' }] } }] }),
+    };
+  };
+  const gemReply = await handleExternalAI({
+    provider: 'gemini',
+    apiKey: 'test-key-123',
+    pageTitle: 'Test Page',
+    pageContext: 'Bioluminescence info',
+    question: 'Summarize',
+    language: 'am',
+    fetchImpl: mockGeminiFetch,
+  });
+  assert.equal(gemReply, 'Mock Gemini reply');
+  assert.ok(seenUrl.includes(DEFAULT_GEMINI_MODEL));
+  assert.ok(seenBody.includes('Amharic'));
+  console.log('PASS: External Gemini AI helper builds valid multilingual requests');
+  passed += 1;
 
   console.log(`\nAll ${passed} Navi Browser core tests passed.`);
 }
@@ -494,6 +536,187 @@ test('YouTube, Social Media, Video Speed, Seek, and Sleep Timer voice commands p
   assert.deepEqual(parseVoiceCommand('jump to 2 minutes 30 seconds'), { intent: 'media_seek', mode: 'absolute', seconds: 150 });
   assert.deepEqual(parseVoiceCommand('set timer for 10 minutes'), { intent: 'sleep_timer_set', seconds: 600 });
   assert.deepEqual(parseVoiceCommand('cancel timer'), { intent: 'sleep_timer_cancel' });
+});
+
+test('i18n dictionary covers every English key in both Amharic and Afaan Oromo', () => {
+  assert.deepEqual(
+    SUPPORTED_LANGUAGES.map((l) => l.code),
+    ['en', 'am', 'om']
+  );
+  assert.equal(normalizeAppLanguage('am-ET'), 'am');
+  assert.equal(normalizeAppLanguage('om-ET'), 'om');
+  assert.equal(normalizeAppLanguage('Afaan Oromo'), 'om');
+  assert.equal(getLanguageMeta('am').bcp47, 'am-ET');
+  assert.equal(getLanguageMeta('om').bcp47, 'om-ET');
+
+  const enKeys = Object.keys(TRANSLATIONS.en);
+  for (const lang of ['am', 'om']) {
+    for (const key of enKeys) {
+      const val = TRANSLATIONS[lang][key];
+      assert.ok(val !== undefined && val !== null, `Missing translation key "${key}" in "${lang}"`);
+      if (typeof val === 'string') {
+        assert.ok(val.trim().length > 0, `Empty translation key "${key}" in "${lang}"`);
+      } else if (Array.isArray(val)) {
+        assert.ok(val.length > 0, `Empty translation array "${key}" in "${lang}"`);
+      }
+    }
+  }
+
+  assert.ok(t('am', 'statusSpeaking', { current: 2, total: 5 }).includes('2'));
+  assert.ok(t('om', 'statusSpeaking', { current: 2, total: 5 }).includes('5'));
+});
+
+test('Amharic and Afaan Oromo built-in pages, AI engine, and voice NLU work end-to-end', () => {
+  for (const lang of ['en', 'am', 'om']) {
+    const home = buildHomePage(lang);
+    const welcome = buildWelcomePage(lang);
+    const guide = buildGuidePage(lang);
+    const practice = buildPracticeExamPage(lang);
+    const search = buildSearchResultsPage('test', [], lang);
+    const yt = buildYouTubeSearchPage('test', [], lang);
+
+    assert.ok(home.speakableBlocks.length >= 2);
+    assert.ok(welcome.speakableBlocks.length >= 3);
+    assert.ok(guide.speakableBlocks.length >= 3);
+    assert.equal(practice.exam.questions.length, 4);
+    assert.ok(getQuickSites(lang).length >= 6);
+    assert.ok(getNavigationGuideSections(lang).length >= 3);
+    assert.ok(search.title.length > 0 && yt.title.length > 0);
+
+    const summary = summarizePage(welcome, lang);
+    assert.ok(summary.length >= 1 && summary.length <= 3);
+    const simple = explainSimply(welcome, '', lang);
+    assert.ok(simple.length > 10);
+    const terms = extractKeyTerms(welcome, lang);
+    assert.ok(terms.length > 5);
+  }
+
+  // Amharic QA & element matching
+  const amWelcome = buildWelcomePage('am');
+  const amQa = answerQuestion(amWelcome, 'አንግለርፊሽ እንዴት ያድናል?', 'am');
+  assert.ok(amQa.answer.includes('አንግለርፊሽ'));
+  assert.ok(amQa.citation.includes('ከ'));
+  const amHeadingsQa = answerQuestion(amWelcome, 'ርዕሶችን ዘርዝር', 'am');
+  assert.ok(amHeadingsQa.answer.includes('አጠቃላይ እይታ'));
+  assert.equal(matchPageElement(amWelcome, 'አገናኝ 1').kind, 'link');
+  assert.ok(buildElementDirectorySpeech(amWelcome, 'links', 'am').includes('አገናኝ'));
+
+  // Afaan Oromo QA & element matching
+  const omWelcome = buildWelcomePage('om');
+  const omQa = answerQuestion(omWelcome, 'Anglerfish maal godha?', 'om');
+  assert.ok(omQa.answer.includes('Anglerfish'));
+  assert.ok(omQa.citation.includes('irraa'));
+  const omHeadingsQa = answerQuestion(omWelcome, 'Mata dureewwan tarreessi', 'om');
+  assert.ok(omHeadingsQa.answer.includes('Ibsa Waliigalaa'));
+  assert.equal(matchPageElement(omWelcome, 'hidhaa 1').kind, 'link');
+  assert.ok(buildElementDirectorySpeech(omWelcome, 'links', 'om').includes('Hidhaa'));
+
+  // Multilingual voice command parsing
+  assert.deepEqual(parseVoiceCommand('switch to amharic'), { intent: 'switch_language', language: 'am' });
+  assert.deepEqual(parseVoiceCommand('ወደ አማርኛ ቀይር'), { intent: 'switch_language', language: 'am' });
+  assert.deepEqual(parseVoiceCommand('gara amaariffaatti jijjiiri'), { intent: 'switch_language', language: 'am' });
+
+  assert.deepEqual(parseVoiceCommand('switch to afaan oromo'), { intent: 'switch_language', language: 'om' });
+  assert.deepEqual(parseVoiceCommand('ወደ ኦሮምኛ ቀይር'), { intent: 'switch_language', language: 'om' });
+  assert.deepEqual(parseVoiceCommand('gara afaan oromootti jijjiiri'), { intent: 'switch_language', language: 'om' });
+
+  assert.deepEqual(parseVoiceCommand('switch to english'), { intent: 'switch_language', language: 'en' });
+  assert.deepEqual(parseVoiceCommand('ወደ እንግሊዝኛ ቀይር'), { intent: 'switch_language', language: 'en' });
+  assert.deepEqual(parseVoiceCommand('gara ingiliffaatti jijjiiri'), { intent: 'switch_language', language: 'en' });
+
+  assert.deepEqual(parseVoiceCommand('ገጹን አንብብ'), { intent: 'speech_play' });
+  assert.deepEqual(parseVoiceCommand('ቀጣይ ርዕስ'), { intent: 'next_heading' });
+  assert.deepEqual(parseVoiceCommand('ገጹን አጠቃልል'), { intent: 'ai_summarize' });
+  assert.deepEqual(parseVoiceCommand('ወደ am.wikipedia.org ሂድ'), { intent: 'navigate', target: 'am.wikipedia.org' });
+  assert.deepEqual(parseVoiceCommand('ልምምድ ፈተና'), { intent: 'navigate', target: 'navi://exam-practice' });
+
+  assert.deepEqual(parseVoiceCommand('fuula dubbisi'), { intent: 'speech_play' });
+  assert.deepEqual(parseVoiceCommand('mata duree itti aanu'), { intent: 'next_heading' });
+  assert.deepEqual(parseVoiceCommand('fuula cuunfi'), { intent: 'ai_summarize' });
+  assert.deepEqual(parseVoiceCommand('gara om.wikipedia.org deemi'), { intent: 'navigate', target: 'om.wikipedia.org' });
+  assert.deepEqual(parseVoiceCommand('qormaata shaakalaa'), { intent: 'navigate', target: 'navi://exam-practice' });
+});
+
+test('Exam engine & TTS/Voice engines support Amharic and Afaan Oromo cleanly', () => {
+  // Amharic text exam parsing (with Ethiopic ሀ/ለ option keys) + voice replies
+  const amTextExam = extractExamFromText(
+    'የአማርኛ ፈተና',
+    'ጥያቄ 1: የኢትዮጵያ ዋና ከተማ ማን ናት?\nሀ) አዲስ አበባ\nለ) ናይሮቢ\nመልስ: ሀ'
+  );
+  assert.equal(amTextExam.questions.length, 1);
+  assert.equal(amTextExam.questions[0].options[0].key, 'A');
+  assert.equal(amTextExam.questions[0].correctAnswer, 'A');
+  assert.ok(formatQuestionForSpeech(amTextExam.questions[0], 1, 'am').includes('ጥያቄ 1 ከ 1'));
+  assert.deepEqual(parseExamVoiceReply('መልስ ሀ', amTextExam.questions[0], false, false), {
+    intent: 'exam_propose_answer',
+    answer: 'A',
+    label: 'Option A: አዲስ አበባ',
+  });
+  assert.deepEqual(parseExamVoiceReply('መልሱን አረጋግጥ', amTextExam.questions[0], true, false), {
+    intent: 'exam_confirm_answer',
+  });
+  amTextExam.questions[0].selectedAnswer = 'A';
+  amTextExam.questions[0].confirmed = true;
+  assert.ok(formatExamReviewSpeech(amTextExam, 'am').includes('አዲስ አበባ'));
+  assert.equal(gradeAndSummarizeSubmission(amTextExam, 'am').correct, 1);
+
+  // Afaan Oromo text exam parsing + voice replies
+  const omTextExam = extractExamFromText(
+    'Qormaata Afaan Oromoo',
+    'Gaaffii 1: Magaalaan guddoon Itoophiyaa kami?\nA) Finfinnee\nB) Naayiroobii\nDeebii: A'
+  );
+  assert.equal(omTextExam.questions.length, 1);
+  assert.ok(formatQuestionForSpeech(omTextExam.questions[0], 1, 'om').includes('Gaaffii 1 / 1'));
+  assert.deepEqual(parseExamVoiceReply('deebii A', omTextExam.questions[0], false, false), {
+    intent: 'exam_propose_answer',
+    answer: 'A',
+    label: 'Option A: Finfinnee',
+  });
+  assert.deepEqual(parseExamVoiceReply('deebii mirkaneessi', omTextExam.questions[0], true, false), {
+    intent: 'exam_confirm_answer',
+  });
+  omTextExam.questions[0].selectedAnswer = 'A';
+  omTextExam.questions[0].confirmed = true;
+  assert.ok(formatExamReviewSpeech(omTextExam, 'om').includes('Finfinnee'));
+  assert.equal(gradeAndSummarizeSubmission(omTextExam, 'om').correct, 1);
+
+  // Study quiz generator on Amharic & Afaan Oromo pages
+  const amQuiz = generateStudyQuizFromPage(buildWelcomePage('am'), 'am');
+  assert.ok(amQuiz && amQuiz.questions.length >= 1);
+  const omQuiz = generateStudyQuizFromPage(buildWelcomePage('om'), 'om');
+  assert.ok(omQuiz && omQuiz.questions.length >= 1);
+
+  // TTS native Amharic & Oromo selection + Ethiopic phonetic fallback
+  const ethiopicVoices = [
+    { name: 'Microsoft Zira - English (United States)', lang: 'en-US', voiceURI: 'zira', default: true },
+    { name: 'Microsoft Mekdes Online (Natural) - Amharic (Ethiopia)', lang: 'am-ET', voiceURI: 'mekdes', default: false },
+    { name: 'Microsoft Ameha Online (Natural) - Amharic (Ethiopia)', lang: 'am-ET', voiceURI: 'ameha', default: false },
+    { name: 'Chaltu - Afaan Oromo (Ethiopia)', lang: 'om-ET', voiceURI: 'chaltu', default: false },
+  ];
+  assert.equal(inferVoiceGender(ethiopicVoices[1]), 'female');
+  assert.equal(inferVoiceGender(ethiopicVoices[2]), 'male');
+  assert.equal(inferVoiceGender(ethiopicVoices[3]), 'female');
+
+  const amNativePayload = prepareSpeechPayload('ሰላም ኢትዮጵያ።', ethiopicVoices, { accent: 'auto', gender: 'female' }, 'am');
+  assert.equal(amNativePayload.resolved.voice.voiceURI, 'mekdes');
+  assert.equal(amNativePayload.usedPhoneticFallback, false);
+  assert.equal(amNativePayload.spokenText, 'ሰላም ኢትዮጵያ።');
+
+  const omNativePayload = prepareSpeechPayload('Akkam jirtu?', ethiopicVoices, { accent: 'auto', gender: 'female' }, 'om');
+  assert.equal(omNativePayload.resolved.voice.voiceURI, 'chaltu');
+  assert.equal(omNativePayload.usedPhoneticFallback, false);
+
+  // When NO Amharic voice is installed, Ethiopic is transliterated for audible fallback
+  const englishOnlyVoices = [ethiopicVoices[0]];
+  const amFallbackPayload = prepareSpeechPayload('ሰላም ኢትዮጵያ።', englishOnlyVoices, { accent: 'am-ET' }, 'am');
+  assert.equal(amFallbackPayload.usedPhoneticFallback, true);
+  assert.ok(/^[a-z0-9\s.,;:-]+$/i.test(amFallbackPayload.spokenText));
+  assert.ok(transliterateEthiopicToPhonetic('ሰላም').toLowerCase().includes('selam'));
+
+  // Recognition locales
+  assert.equal(mapLanguageToRecognitionLocale('en'), 'en-US');
+  assert.equal(mapLanguageToRecognitionLocale('am'), 'am-ET');
+  assert.equal(mapLanguageToRecognitionLocale('om'), 'om-ET');
 });
 
 runAsyncTests();
