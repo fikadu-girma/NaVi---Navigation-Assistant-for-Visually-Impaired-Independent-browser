@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchAndExtractPage, searchWeb } from '../shared/web-service.js';
+import { fetchAndExtractPage, searchWeb, submitOnlineExam } from '../shared/web-service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -97,6 +97,73 @@ export function startCompanionServer(port = PORT) {
       } catch (err) {
         sendJson(res, 502, { ok: false, error: err.message || 'Search failed.' });
       }
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/submit-exam' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const result = await submitOnlineExam(payload);
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, 502, { ok: false, error: err.message || 'Exam submission failed.' });
+        }
+      });
+      return;
+    }
+
+    if (reqUrl.pathname === '/online-exam' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Accessible Online Web Exam — Navi</title></head><body><main>
+        <h1>Accessible Online Web Exam</h1>
+        <p>Prepared with semantic ARIA landmarks, fieldsets, and radio controls for screen-reader and voice navigation.</p>
+        <form action="/online-exam/submit" method="post">
+          <fieldset>
+            <legend>1. Which HTML attribute provides an accessible text label for a button that contains only an icon?</legend>
+            <label><input type="radio" name="q1" value="A"> placeholder</label><br>
+            <label><input type="radio" name="q1" value="B"> aria-label</label><br>
+            <label><input type="radio" name="q1" value="C"> tabindex</label>
+          </fieldset>
+          <fieldset>
+            <legend>2. Which ARIA attribute announces dynamic status updates without moving keyboard focus?</legend>
+            <label><input type="radio" name="q2" value="A"> aria-live="polite"</label><br>
+            <label><input type="radio" name="q2" value="B"> aria-hidden="true"</label><br>
+            <label><input type="radio" name="q2" value="C"> aria-disabled="true"</label>
+          </fieldset>
+          <fieldset>
+            <legend>3. Briefly describe one way voice-first browsers help blind students take online exams independently.</legend>
+            <textarea name="q3" rows="3"></textarea>
+          </fieldset>
+          <button type="submit">Submit Online Exam</button>
+        </form>
+      </main></body></html>`);
+      return;
+    }
+
+    if (reqUrl.pathname === '/online-exam/submit' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        const params = new URLSearchParams(body);
+        const q1 = params.get('q1') || '';
+        const q2 = params.get('q2') || '';
+        const q3 = params.get('q3') || '';
+        let score = 0;
+        if (q1.toUpperCase() === 'B') score += 1;
+        if (q2.toUpperCase() === 'A') score += 1;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Online Exam Submission Confirmed</title></head><body><main>
+          <h1>Online Exam Submission Confirmed</h1>
+          <p>Your online exam answers were received and graded by the server. Objective score: ${score} out of 2 correct. Question 3 written response recorded (${q3 ? 'provided' : 'blank'}).</p>
+        </main></body></html>`);
+      });
       return;
     }
 

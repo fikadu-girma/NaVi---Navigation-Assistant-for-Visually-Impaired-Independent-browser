@@ -200,13 +200,25 @@ function ensureElectronWebview(container) {
       const extracted = event.args[0];
       const tab = getActiveTab(state);
       if (extracted.blocks?.length > 0 && tab.url === extracted.url) {
+        const hadExam = Boolean(tab.page?.exam);
         tab.page = extracted;
         tab.title = extracted.title || tab.title;
         tab.summaryBullets = summarizePage(extracted);
+        if (extracted.exam && !hadExam) {
+          tab.examSession = {
+            active: true,
+            currentIndex: 0,
+            pendingAnswer: null,
+            pendingSubmit: false,
+          };
+        }
         syncTtsToActiveTab();
         renderTabStrip(state);
         renderReader(state);
         renderAiDrawer(state);
+        if (extracted.exam && !hadExam) {
+          speakCurrentExamQuestion(`Online exam detected: ${extracted.title}. ${extracted.exam.questions.length} questions.`);
+        }
       }
     }
   });
@@ -656,8 +668,10 @@ function confirmExamAnswer() {
     try {
       const opt = q.options?.find((o) => o.key === pending.answer);
       webviewEl.send('navi:fill-exam-answer', {
+        questionId: q.id,
         inputName: q.inputName,
         answer: opt ? opt.value : pending.answer,
+        optionKey: opt ? opt.key : '',
         optionLabel: opt ? opt.label : '',
       });
     } catch {
@@ -729,27 +743,53 @@ async function confirmExamSubmit() {
 
   const receipt = gradeAndSummarizeSubmission(exam);
   exam.submitted = true;
-  exam.submissionReceipt = receipt;
   tab.examSession.pendingSubmit = false;
   tab.examSession.active = false;
 
-  if (!exam.isOffline && webviewEl && platformBridge.isDesktopElectron) {
-    try {
-      webviewEl.send('navi:submit-exam-form');
-    } catch {
-      // ignore
+  const formattedAnswers = exam.questions.map((q) => {
+    const opt = q.options?.find((o) => o.key === q.selectedAnswer);
+    return {
+      question: q.prompt,
+      inputName: q.inputName,
+      answer: q.selectedAnswer,
+      value: opt ? opt.value : q.selectedAnswer || '',
+      confirmed: q.confirmed,
+    };
+  });
+
+  let serverNotice = '';
+  if (!exam.isOffline) {
+    if (webviewEl && platformBridge.isDesktopElectron && (state.viewMode === 'live' || state.viewMode === 'split')) {
+      try {
+        webviewEl.send('navi:submit-exam-form');
+        serverNotice = ' Submitted directly in live webpage view.';
+      } catch {
+        // fallback to HTTP form submission
+      }
+    }
+    if (!serverNotice && exam.formAction && /^https?:\/\//i.test(exam.formAction)) {
+      const onlineRes = await platformBridge.submitOnlineExam({
+        formAction: exam.formAction,
+        formMethod: exam.formMethod || 'POST',
+        pageUrl: exam.url,
+        answers: formattedAnswers,
+      });
+      if (onlineRes?.ok) {
+        serverNotice = ` Online server confirmed: ${onlineRes.confirmationSummary}`;
+      } else if (onlineRes?.error) {
+        serverNotice = ` Local backup saved; online server note: ${onlineRes.error}`;
+      }
     }
   }
+
+  receipt.spokenReceipt = `${receipt.spokenReceipt}${serverNotice}`;
+  exam.submissionReceipt = receipt;
 
   await platformBridge.saveExamSubmission({
     examTitle: exam.title,
     url: exam.url,
     ...receipt,
-    answers: exam.questions.map((q) => ({
-      question: q.prompt,
-      answer: q.selectedAnswer,
-      confirmed: q.confirmed,
-    })),
+    answers: formattedAnswers,
   });
 
   state.statusText = receipt.spokenReceipt;

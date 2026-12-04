@@ -221,3 +221,81 @@ export async function searchWeb(query, fetchImpl = fetch) {
 
   return [];
 }
+
+/**
+ * Submit an online HTML exam form and extract the server's confirmation page.
+ */
+export async function submitOnlineExam(
+  { formAction, formMethod = 'POST', answers = [], pageUrl = '' },
+  fetchImpl = fetch
+) {
+  const target = stripTrackingParams(formAction || pageUrl);
+  if (!target || !/^https?:\/\//i.test(target)) {
+    throw new Error('Online exam submission requires an http/https form action URL.');
+  }
+
+  const params = new URLSearchParams();
+  for (const item of answers) {
+    if (item?.inputName && item.value !== undefined && item.value !== null) {
+      params.append(item.inputName, String(item.value));
+    }
+  }
+
+  const method = String(formMethod || 'POST').toUpperCase();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    let fetchUrl = target;
+    const init = {
+      method,
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': STANDARD_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+      },
+    };
+
+    if (method === 'GET') {
+      const u = new URL(target);
+      for (const [k, v] of params.entries()) {
+        u.searchParams.set(k, v);
+      }
+      fetchUrl = u.toString();
+    } else {
+      init.headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+      init.body = params.toString();
+    }
+
+    const res = await fetchImpl(fetchUrl, init);
+    const bodyText = await res.text();
+    if (!res.ok) {
+      throw new Error(`Exam server returned HTTP ${res.status}`);
+    }
+
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('application/json')) {
+      const json = JSON.parse(bodyText);
+      return {
+        ok: true,
+        confirmationTitle: 'Online Exam Submitted',
+        confirmationSummary: json.message || json.summary || JSON.stringify(json),
+      };
+    }
+
+    const { document } = parseHTML(bodyText);
+    const responsePage = extractPageFromDocument(document, res.url || fetchUrl, Readability);
+    const fullBody = (responsePage.speakableBlocks || []).map((b) => b.text).join(' ').trim();
+    const summary = fullBody || responsePage.siteOverview?.summaryLine || responsePage.title;
+
+    return {
+      ok: true,
+      confirmationTitle: responsePage.title || 'Online Exam Submitted',
+      confirmationSummary: summary,
+      responsePage,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

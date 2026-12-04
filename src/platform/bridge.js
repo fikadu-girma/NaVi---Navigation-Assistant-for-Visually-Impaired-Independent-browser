@@ -269,4 +269,55 @@ export const platformBridge = {
     }
     return { ok: true };
   },
+
+  async submitOnlineExam(payload) {
+    if (this.isDesktopElectron) {
+      return window.naviNative.submitOnlineExam(payload);
+    }
+
+    if (this.isMobileCapacitor) {
+      try {
+        const params = new URLSearchParams();
+        for (const item of payload.answers || []) {
+          if (item?.inputName && item.value !== undefined) {
+            params.append(item.inputName, String(item.value));
+          }
+        }
+        const method = String(payload.formMethod || 'POST').toUpperCase();
+        let target = payload.formAction || payload.pageUrl;
+        const init = { method };
+        if (method === 'GET') {
+          const u = new URL(target);
+          for (const [k, v] of params.entries()) u.searchParams.set(k, v);
+          target = u.toString();
+        } else {
+          init.headers = { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' };
+          init.body = params.toString();
+        }
+        const res = await fetch(target, init);
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const page = extractPageFromDocument(doc, res.url || target);
+        return {
+          ok: res.ok,
+          confirmationTitle: page.title,
+          confirmationSummary: page.siteOverview?.summaryLine || page.speakableBlocks?.[0]?.text || page.title,
+          responsePage: page,
+        };
+      } catch (err) {
+        return { ok: false, error: err.message || 'Mobile online submission failed.' };
+      }
+    }
+
+    try {
+      const res = await fetch('/api/submit-exam', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (err) {
+      return { ok: false, error: err.message || 'Online exam submission failed.' };
+    }
+  },
 };

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
-import { fetchAndExtractPage, searchWeb } from '../shared/web-service.js';
+import { fetchAndExtractPage, searchWeb, submitOnlineExam } from '../shared/web-service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
@@ -276,6 +276,14 @@ app.whenReady().then(() => {
       return { ok: true, path: file };
     } catch (err) {
       return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('navi:submit-online-exam', async (_event, payload) => {
+    try {
+      return await submitOnlineExam(payload, net.fetch.bind(net));
+    } catch (err) {
+      return { ok: false, error: err.message || 'Online exam submission failed.' };
     }
   });
 

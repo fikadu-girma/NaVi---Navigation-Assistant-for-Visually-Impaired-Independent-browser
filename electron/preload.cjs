@@ -16,5 +16,6 @@ contextBridge.exposeInMainWorld('naviNative', {
   getWebviewPreloadPath: () => ipcRenderer.invoke('navi:get-webview-preload'),
   openLocalFile: () => ipcRenderer.invoke('navi:open-local-file'),
   saveExamSubmission: (receipt) => ipcRenderer.invoke('navi:save-exam-submission', receipt),
+  submitOnlineExam: (payload) => ipcRenderer.invoke('navi:submit-online-exam', payload),
   windowControl: (action) => ipcRenderer.invoke('navi:window-control', action),
 });

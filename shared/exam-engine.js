@@ -8,35 +8,68 @@ function cleanText(t) {
   return (t || '').replace(/\s+/g, ' ').trim();
 }
 
+function resolveActionUrl(rawAction, pageUrl) {
+  if (!rawAction) return pageUrl;
+  try {
+    return new URL(rawAction, pageUrl).toString();
+  } catch {
+    return rawAction;
+  }
+}
+
+function getPromptFromContainer(doc, box) {
+  const labelledBy = box.getAttribute?.('aria-labelledby');
+  if (labelledBy) {
+    const parts = labelledBy
+      .split(/\s+/)
+      .map((id) => cleanText(doc.getElementById?.(id)?.textContent || ''))
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join(' ');
+  }
+  const ariaLabel = cleanText(box.getAttribute?.('aria-label') || '');
+  if (ariaLabel) return ariaLabel;
+
+  const promptEl =
+    box.querySelector('legend, h2, h3, h4, .qtext, .prompt, .question-text, [role="heading"]') ||
+    box.querySelector('p, .title, label');
+  return cleanText(promptEl?.textContent || '');
+}
+
 /**
- * Extract structured questions from an HTML Document (Google Forms-style, Moodle, Quiz forms).
+ * Extract structured questions from an HTML Document (Accessible HTML forms,
+ * Google/Microsoft Forms ARIA radiogroups, Moodle/Canvas quizzes, etc.).
  */
 export function extractExamFromDocument(doc, pageUrl) {
   if (!doc) return null;
   const title = cleanText(doc.title) || 'Online Exam';
   const questions = [];
-
-  // Candidate question containers
-  const containers = [
-    ...doc.querySelectorAll('fieldset, [role="radiogroup"], .question, .que, [data-question], .quiz-question'),
-  ];
-
-  // Also check standalone forms if no explicit fieldset/question wrappers exist
   const usedInputs = new Set();
+
+  // 1. Structured question containers & ARIA radiogroups / listitems
+  const containers = [
+    ...doc.querySelectorAll(
+      'fieldset, [role="radiogroup"], [role="listitem"], .question, .que, [data-question], .quiz-question, .exam-question, .form-group'
+    ),
+  ];
 
   for (const box of containers) {
     if (questions.length >= 100) break;
-    const radios = [...box.querySelectorAll('input[type="radio"]')];
-    const checkboxes = [...box.querySelectorAll('input[type="checkbox"]')];
-    const textInput = box.querySelector('textarea, input[type="text"], input[type="number"], select');
+
+    const nativeRadios = [...box.querySelectorAll('input[type="radio"]')].filter((el) => !usedInputs.has(el));
+    const nativeCheckboxes = [...box.querySelectorAll('input[type="checkbox"]')].filter((el) => !usedInputs.has(el));
+    const ariaRadios = [...box.querySelectorAll('[role="radio"]')].filter((el) => !usedInputs.has(el));
+    const ariaCheckboxes = [...box.querySelectorAll('[role="checkbox"]')].filter((el) => !usedInputs.has(el));
+    const textInput = [...box.querySelectorAll('textarea, input[type="text"], input[type="number"], select, [role="textbox"]')].find(
+      (el) => !usedInputs.has(el)
+    );
+
+    const radios = nativeRadios.length > 0 ? nativeRadios : ariaRadios;
+    const checkboxes = nativeCheckboxes.length > 0 ? nativeCheckboxes : ariaCheckboxes;
 
     if (radios.length === 0 && checkboxes.length === 0 && !textInput) continue;
 
-    // Resolve question prompt
-    const promptEl =
-      box.querySelector('legend, h2, h3, h4, .qtext, .prompt, .question-text, [role="heading"]') ||
-      box.querySelector('p, label');
-    const prompt = cleanText(promptEl?.textContent || '');
+    // Avoid outer listitem duplicating an inner radiogroup already processed, or vice-versa
+    const prompt = getPromptFromContainer(doc, box);
     if (!prompt) continue;
 
     if (radios.length > 0 || checkboxes.length > 0) {
@@ -45,17 +78,24 @@ export function extractExamFromDocument(doc, pageUrl) {
       const options = [];
       inputs.forEach((inp, idx) => {
         usedInputs.add(inp);
-        const inpId = inp.getAttribute('id');
+        const inpId = inp.getAttribute?.('id');
         const explicitLabel = inpId ? doc.querySelector(`label[for="${inpId}"]`) : null;
         const parentLabel = inp.closest ? inp.closest('label') : null;
         const label =
-          cleanText(explicitLabel?.textContent || parentLabel?.textContent || inp.getAttribute('aria-label') || inp.value || '') ||
-          `Option ${String.fromCharCode(65 + idx)}`;
+          cleanText(
+            explicitLabel?.textContent ||
+              parentLabel?.textContent ||
+              inp.getAttribute?.('aria-label') ||
+              inp.getAttribute?.('data-value') ||
+              inp.textContent ||
+              inp.value ||
+              ''
+          ) || `Option ${String.fromCharCode(65 + idx)}`;
         options.push({
           key: String.fromCharCode(65 + idx),
           label,
-          value: inp.getAttribute('value') || label,
-          inputName: inp.getAttribute('name') || `q-${questions.length + 1}`,
+          value: inp.getAttribute?.('value') || inp.getAttribute?.('data-value') || label,
+          inputName: inp.getAttribute?.('name') || `q-${questions.length + 1}`,
           inputId: inpId || '',
         });
       });
@@ -65,12 +105,12 @@ export function extractExamFromDocument(doc, pageUrl) {
         id: `q-${questions.length + 1}`,
         prompt,
         type,
-        inputName: inputs[0].getAttribute('name') || `q-${questions.length + 1}`,
+        inputName: inputs[0].getAttribute?.('name') || `q-${questions.length + 1}`,
         options,
         selectedAnswer: null,
         confirmed: false,
       });
-    } else if (textInput && !usedInputs.has(textInput)) {
+    } else if (textInput) {
       usedInputs.add(textInput);
       const isSelect = textInput.tagName?.toLowerCase() === 'select';
       const options = isSelect
@@ -89,7 +129,7 @@ export function extractExamFromDocument(doc, pageUrl) {
         id: `q-${questions.length + 1}`,
         prompt,
         type: isSelect && options.length > 0 ? 'mcq' : 'text',
-        inputName: textInput.getAttribute('name') || `q-${questions.length + 1}`,
+        inputName: textInput.getAttribute?.('name') || `q-${questions.length + 1}`,
         options,
         selectedAnswer: null,
         confirmed: false,
@@ -97,16 +137,61 @@ export function extractExamFromDocument(doc, pageUrl) {
     }
   }
 
+  // 2. Fallback: group uncollected <input type="radio" name="..."> by name
+  const remainingRadios = [...doc.querySelectorAll('input[type="radio"]')].filter((el) => !usedInputs.has(el));
+  const byName = new Map();
+  for (const r of remainingRadios) {
+    const name = r.getAttribute('name') || 'radio-group';
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(r);
+  }
+  for (const [name, group] of byName.entries()) {
+    if (questions.length >= 100) break;
+    const first = group[0];
+    const prevBlock = first.closest('div, section, li, p')?.previousElementSibling || first.parentElement;
+    const prompt =
+      cleanText(first.getAttribute('aria-label') || '') ||
+      cleanText(prevBlock?.textContent || '') ||
+      `Question ${questions.length + 1}`;
+    const options = group.map((inp, idx) => {
+      usedInputs.add(inp);
+      const inpId = inp.getAttribute('id');
+      const explicitLabel = inpId ? doc.querySelector(`label[for="${inpId}"]`) : null;
+      const parentLabel = inp.closest ? inp.closest('label') : null;
+      const label =
+        cleanText(explicitLabel?.textContent || parentLabel?.textContent || inp.value || '') ||
+        `Option ${String.fromCharCode(65 + idx)}`;
+      return {
+        key: String.fromCharCode(65 + idx),
+        label,
+        value: inp.getAttribute('value') || label,
+        inputName: name,
+        inputId: inpId || '',
+      };
+    });
+    questions.push({
+      index: questions.length + 1,
+      id: `q-${questions.length + 1}`,
+      prompt,
+      type: 'mcq',
+      inputName: name,
+      options,
+      selectedAnswer: null,
+      confirmed: false,
+    });
+  }
+
   if (questions.length === 0) {
     return null;
   }
 
   const form = doc.querySelector('form');
+  const rawAction = form?.getAttribute('action') || '';
   return {
     title,
     url: pageUrl,
     isOffline: pageUrl.startsWith('navi://') || pageUrl.startsWith('file://'),
-    formAction: form?.getAttribute('action') || '',
+    formAction: rawAction ? resolveActionUrl(rawAction, pageUrl) : pageUrl,
     formMethod: (form?.getAttribute('method') || 'POST').toUpperCase(),
     questions,
     submitted: false,

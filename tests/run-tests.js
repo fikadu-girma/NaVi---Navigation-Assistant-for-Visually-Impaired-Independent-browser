@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
 import JSZip from 'jszip';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractPageFromDocument, normalizeUrlInput, stripTrackingParams } from '../shared/extractor.js';
+import { fetchAndExtractPage, submitOnlineExam } from '../shared/web-service.js';
 import {
   answerQuestion,
   buildElementDirectorySpeech,
@@ -337,10 +339,85 @@ startxref
   console.log('PASS: Offline plain-text exam file parses cleanly');
   passed += 1;
 
-  // Async runner outputs final test count
-}
+  // ARIA Google-Forms-style online exam webpage + standalone radio fallback
+  const ariaExamHtml = `
+    <!DOCTYPE html>
+    <html>
+      <head><title>Accessible ARIA Online Exam</title></head>
+      <body>
+        <form action="/submit" method="post">
+          <div role="listitem">
+            <div role="heading">1. Which key jumps to the next heading in Navi?</div>
+            <div role="radiogroup">
+              <div role="radio" aria-label="H key">H key</div>
+              <div role="radio" aria-label="Escape key">Escape key</div>
+            </div>
+          </div>
+          <div role="listitem">
+            <div role="heading">2. Write your accessibility feedback.</div>
+            <div role="textbox" contenteditable="true" aria-label="Feedback"></div>
+          </div>
+        </form>
+      </body>
+    </html>
+  `;
+  const ariaDoc = parseHTML(ariaExamHtml).document;
+  const ariaExam = extractExamFromDocument(ariaDoc, 'https://forms.example.edu/accessible-quiz');
+  assert.equal(ariaExam.questions.length, 2);
+  assert.equal(ariaExam.questions[0].type, 'mcq');
+  assert.equal(ariaExam.questions[0].options[0].label, 'H key');
+  assert.equal(ariaExam.questions[1].type, 'text');
+  assert.equal(ariaExam.formAction, 'https://forms.example.edu/submit');
+  console.log('PASS: Online ARIA accessible exam webpage (Google Forms / portal style) parses cleanly');
+  passed += 1;
 
-runAsyncTests();
+  // Live HTTP online exam fetch -> voice answer -> HTTP POST submit round-trip
+  const examServer = http.createServer((req, res) => {
+    if (req.url === '/exam' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!DOCTYPE html><html><head><title>Online Portal Exam</title></head><body>
+        <form action="/grade" method="post">
+          <fieldset><legend>1. 2 + 2 = ?</legend>
+            <label><input type="radio" name="q1" value="3"> Three</label>
+            <label><input type="radio" name="q1" value="4"> Four</label>
+          </fieldset>
+        </form></body></html>`);
+      return;
+    }
+    if (req.url === '/grade' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const params = new URLSearchParams(body);
+        const ans = params.get('q1');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!DOCTYPE html><html><head><title>Exam Graded</title></head><body><main>
+          <p>Server received answer ${ans}. Score: ${ans === '4' ? '1/1' : '0/1'}.</p>
+        </main></body></html>`);
+      });
+    }
+  });
+  await new Promise((resolve) => examServer.listen(0, '127.0.0.1', resolve));
+  const port = examServer.address().port;
+  try {
+    const fetchedPage = await fetchAndExtractPage(`http://127.0.0.1:${port}/exam`);
+    assert.ok(fetchedPage.exam && fetchedPage.exam.questions.length === 1);
+    const submitRes = await submitOnlineExam({
+      formAction: fetchedPage.exam.formAction,
+      formMethod: fetchedPage.exam.formMethod,
+      pageUrl: fetchedPage.url,
+      answers: [{ inputName: 'q1', value: '4' }],
+    });
+    assert.equal(submitRes.ok, true);
+    assert.ok(submitRes.confirmationSummary.includes('Score: 1/1'));
+    console.log('PASS: Live HTTP online exam fetch & POST submission round-trip works end-to-end');
+    passed += 1;
+  } finally {
+    examServer.close();
+  }
+
+  console.log(`\nAll ${passed} Navi Browser core tests passed.`);
+}
 
 test('Default pages construct valid home and search models', () => {
   const home = buildHomePage();
@@ -354,4 +431,4 @@ test('Default pages construct valid home and search models', () => {
   assert.ok(search.speakableBlocks.length === 1);
 });
 
-// Async runner outputs final test count
+runAsyncTests();

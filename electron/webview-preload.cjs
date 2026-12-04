@@ -227,6 +227,7 @@ function extractLiveDom() {
   const metaDesc = cleanText(document.querySelector('meta[name="description"]')?.content || '');
   const firstPara = blocks.find((b) => b.type === 'paragraph')?.text || metaDesc || '';
   const leadSentence = firstPara.split(/(?<=[.!?])\s+/)[0] || '';
+  const exam = extractLiveExam(url, title);
 
   return {
     url,
@@ -242,12 +243,99 @@ function extractLiveDom() {
     forms,
     links,
     blocks,
+    exam,
     siteOverview: {
       summaryLine: leadSentence ? `${title} on ${siteName}. ${leadSentence}` : `Opened ${title} on ${siteName}.`,
       inventoryLine: `This page has ${headings.length} section headings, ${buttons.length} buttons, ${links.length} page links, ${images.length} images, ${icons.length} icons, and ${forms.length} forms.`,
       spokenBriefing: `Opened ${title} on ${siteName}. ${leadSentence ? leadSentence + ' ' : ''}Found ${headings.length} sections, ${buttons.length} buttons, ${links.length} links, ${images.length} images, and ${icons.length} icons.`,
     },
     speakableBlocks: blocks.filter((b) => b.type === 'paragraph' || b.type === 'quote' || b.type === 'list'),
+  };
+}
+
+function extractLiveExam(pageUrl, title) {
+  const questions = [];
+  const usedInputs = new Set();
+  const containers = [
+    ...document.querySelectorAll(
+      'fieldset, [role="radiogroup"], [role="listitem"], .question, .que, [data-question], .quiz-question, .exam-question, .form-group'
+    ),
+  ];
+
+  for (const box of containers) {
+    if (questions.length >= 100) break;
+    const nativeRadios = [...box.querySelectorAll('input[type="radio"]')].filter((el) => !usedInputs.has(el));
+    const nativeChecks = [...box.querySelectorAll('input[type="checkbox"]')].filter((el) => !usedInputs.has(el));
+    const ariaRadios = [...box.querySelectorAll('[role="radio"]')].filter((el) => !usedInputs.has(el));
+    const ariaChecks = [...box.querySelectorAll('[role="checkbox"]')].filter((el) => !usedInputs.has(el));
+    const textInput = [...box.querySelectorAll('textarea, input[type="text"], input[type="number"], select, [role="textbox"]')].find(
+      (el) => !usedInputs.has(el)
+    );
+
+    const radios = nativeRadios.length > 0 ? nativeRadios : ariaRadios;
+    const checks = nativeChecks.length > 0 ? nativeChecks : ariaChecks;
+    if (radios.length === 0 && checks.length === 0 && !textInput) continue;
+
+    const promptEl =
+      box.querySelector('legend, h2, h3, h4, .qtext, .prompt, .question-text, [role="heading"]') ||
+      box.querySelector('p, .title, label');
+    const prompt = cleanText(box.getAttribute('aria-label') || promptEl?.textContent || '');
+    if (!prompt) continue;
+
+    const qId = `q-${questions.length + 1}`;
+    if (radios.length > 0 || checks.length > 0) {
+      const inputs = radios.length > 0 ? radios : checks;
+      const options = inputs.map((inp, idx) => {
+        usedInputs.add(inp);
+        inp.dataset.naviExamQ = qId;
+        const key = String.fromCharCode(65 + idx);
+        inp.dataset.naviExamOpt = key;
+        const lbl = resolveLabel(inp.closest('label') || (inp.id ? document.querySelector(`label[for="${inp.id}"]`) : null) || inp);
+        return {
+          key,
+          label: lbl || `Option ${key}`,
+          value: inp.value || inp.getAttribute('data-value') || lbl || key,
+          inputName: inp.name || qId,
+          inputId: inp.id || '',
+        };
+      });
+      questions.push({
+        index: questions.length + 1,
+        id: qId,
+        prompt,
+        type: radios.length > 0 ? 'mcq' : 'checkbox',
+        inputName: inputs[0].name || qId,
+        options,
+        selectedAnswer: null,
+        confirmed: false,
+      });
+    } else if (textInput) {
+      usedInputs.add(textInput);
+      textInput.dataset.naviExamQ = qId;
+      questions.push({
+        index: questions.length + 1,
+        id: qId,
+        prompt,
+        type: 'text',
+        inputName: textInput.name || qId,
+        options: [],
+        selectedAnswer: null,
+        confirmed: false,
+      });
+    }
+  }
+
+  if (questions.length === 0) return null;
+  const form = document.querySelector('form');
+  return {
+    title,
+    url: pageUrl,
+    isOffline: false,
+    formAction: form?.action || pageUrl,
+    formMethod: (form?.method || 'POST').toUpperCase(),
+    questions,
+    submitted: false,
+    submissionReceipt: null,
   };
 }
 
@@ -331,20 +419,27 @@ ipcRenderer.on('navi:apply-a11y-styles', (_event, opts) => {
   applyA11yStyles(opts);
 });
 
-ipcRenderer.on('navi:fill-exam-answer', (_event, { inputName, answer, optionLabel }) => {
-  if (!inputName) return;
-  const inputs = [...document.querySelectorAll(`[name="${CSS.escape(inputName)}"]`)];
+ipcRenderer.on('navi:fill-exam-answer', (_event, { questionId, inputName, answer, optionKey, optionLabel }) => {
+  const byQ = questionId ? [...document.querySelectorAll(`[data-navi-exam-q="${CSS.escape(questionId)}"]`)] : [];
+  const byName = inputName ? [...document.querySelectorAll(`[name="${CSS.escape(inputName)}"]`)] : [];
+  const inputs = byQ.length > 0 ? byQ : byName;
   for (const inp of inputs) {
+    const role = (inp.getAttribute('role') || '').toLowerCase();
     const type = (inp.type || inp.tagName.toLowerCase()).toLowerCase();
-    if (type === 'radio' || type === 'checkbox') {
-      const lbl = resolveLabel(inp.closest('label') || document.querySelector(`label[for="${inp.id}"]`) || inp);
+    if (type === 'radio' || type === 'checkbox' || role === 'radio' || role === 'checkbox') {
+      const lbl = resolveLabel(inp.closest('label') || (inp.id ? document.querySelector(`label[for="${inp.id}"]`) : null) || inp);
+      const keyMatch = optionKey && inp.dataset.naviExamOpt === optionKey;
       const valMatch = (inp.value || '').toLowerCase() === String(answer || '').toLowerCase();
       const lblMatch = optionLabel && lbl.toLowerCase().includes(optionLabel.toLowerCase());
-      if (valMatch || lblMatch) {
-        inp.checked = true;
+      if (keyMatch || valMatch || lblMatch) {
+        if ('checked' in inp) inp.checked = true;
+        inp.click();
         inp.dispatchEvent(new Event('change', { bubbles: true }));
-        inp.dispatchEvent(new Event('click', { bubbles: true }));
       }
+    } else if (role === 'textbox' && inp.isContentEditable) {
+      inp.focus();
+      inp.textContent = String(answer || '');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
     } else {
       inp.value = String(answer || '');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
