@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getExternalAiDefaults, handleExternalAI, loadEnvFile } from '../shared/external-ai.js';
-import { fetchAndExtractPage, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
+import { fetchAndExtractPage, getSearchSuggestions, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
 
 loadEnvFile();
 
@@ -123,6 +123,18 @@ export function startCompanionServer(port = PORT) {
         sendJson(res, 200, { ok: true, results });
       } catch (err) {
         sendJson(res, 502, { ok: false, error: err.message || 'Search failed.' });
+      }
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/suggest') {
+      const query = reqUrl.searchParams.get('q') || '';
+      const lang = reqUrl.searchParams.get('lang') || 'en';
+      try {
+        const suggestions = await getSearchSuggestions(query, fetch, lang);
+        sendJson(res, 200, { ok: true, suggestions });
+      } catch {
+        sendJson(res, 200, { ok: false, suggestions: [] });
       }
       return;
     }

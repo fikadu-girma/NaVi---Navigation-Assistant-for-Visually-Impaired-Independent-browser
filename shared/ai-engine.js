@@ -465,6 +465,42 @@ export function buildElementDirectorySpeech(page, kind = 'overview', lang = 'en'
   return buildElementDirectorySpeech(page, 'overview', code);
 }
 
+/**
+ * Formats search results (titles, website URLs/domains, and descriptions)
+ * clearly for blind and visually impaired users in en, am, or om.
+ */
+export function buildSearchResultsSpeech(page, lang = 'en', specificIndex = null) {
+  const code = normalizeAppLanguage(lang);
+  const results = page?.searchResults || [];
+  if (results.length === 0) {
+    if (code === 'am') return 'በዚህ ገጽ ላይ ምንም የፍለጋ ውጤቶች የሉም።';
+    if (code === 'om') return 'Fuula kana irratti bu\'aan barbaachaa hin jiru.';
+    return 'There are no search results on this page.';
+  }
+
+  const formatOne = (r, idx) => {
+    const num = r.index || idx + 1;
+    const host = r.displayHost || r.url;
+    const desc = r.snippet ? ` ${r.snippet}` : '';
+    if (code === 'am') return `ውጤት ${num}፦ ${r.title}። ድረ-ገጽ፦ ${host}።${desc}`;
+    if (code === 'om') return `Bu'aa ${num}: ${r.title}. Weebsaayitii: ${host}.${desc}`;
+    return `Result ${num}: ${r.title}. Website: ${host}.${desc}`;
+  };
+
+  if (typeof specificIndex === 'number' && specificIndex >= 0 && specificIndex < results.length) {
+    return formatOne(results[specificIndex], specificIndex);
+  }
+
+  const list = results.slice(0, 8).map((r, i) => formatOne(r, i)).join(' ');
+  if (code === 'am') {
+    return `ለ${page.searchQuery || ''} ${results.length} የፍለጋ ውጤቶች። ${list} ለመክፈት ውጤት እና ቁጥሩን ይናገሩ።`;
+  }
+  if (code === 'om') {
+    return `${page.searchQuery || ''}f bu'aawwan ${results.length}. ${list} Banuuf bu'aa fi lakkoofsa dubbadhu.`;
+  }
+  return `Found ${results.length} search results for ${page.searchQuery || 'your query'}. ${list} Say open result followed by a number to browse it inside Navi.`;
+}
+
 function scoreMatch(candidateText, queryText) {
   const cand = (candidateText || '').toLowerCase().trim();
   const q = (queryText || '').toLowerCase().trim();
@@ -491,6 +527,10 @@ export function matchPageElement(page, rawTarget) {
   const linkNum = q.match(/^(?:link|page|result|video|post|አገናኝ|ሊንክ|ገጽ|ውጤት|ቪዲዮ|hidhaa|fuula|bu'aa|viidiyoo)\s*#?(\d+)$/u);
   if (linkNum) {
     const item = page.links?.[Number(linkNum[1]) - 1];
+    if (item) return { kind: 'link', item, score: 100 };
+  }
+  if (page.isSearchPage && /^\d+$/.test(q)) {
+    const item = page.links?.[Number(q) - 1];
     if (item) return { kind: 'link', item, score: 100 };
   }
 
@@ -663,6 +703,30 @@ export function parseVoiceCommand(transcript) {
   }
   if (/^(read everything|read all|full briefing|ሁሉንም አንብብ|ሙሉ መግለጫ|hunda dubbisi|ibsa guutuu)$/.test(text)) {
     return { intent: 'read_everything' };
+  }
+
+  // Search results spoken reading, AI explanation, and live suggestions
+  if (/^(?:read results|read search results|list results|results|ውጤቶችን አንብብ|የፍለጋ ውጤቶችን አንብብ|bu'aawwan dubbisi|bu'aa barbaachaa dubbisi)$/.test(text)) {
+    return { intent: 'read_results' };
+  }
+  const readResultMatch = text.match(/^(?:read|describe)\s+(?:result|ውጤት|bu'aa)\s*#?(\d+)$/u) ||
+    text.match(/^(?:ውጤት)\s*#?(\d+)\s+(?:አንብብ|ግለጽ)$/u) ||
+    text.match(/^(?:bu'aa)\s*#?(\d+)\s+(?:dubbisi)$/u);
+  if (readResultMatch) {
+    return { intent: 'read_result_n', index: Number(readResultMatch[1]) - 1 };
+  }
+  if (/^(?:explain results|explain search results|summarize results|ውጤቶችን አብራራ|ውጤቶችን አጠቃልል|bu'aawwan ibsi|bu'aawwan cuunfi)$/.test(text)) {
+    return { intent: 'explain_results' };
+  }
+  const explainResultMatch = text.match(/^(?:explain|summarize)\s+(?:result|ውጤት|bu'aa)\s*#?(\d+)$/u) ||
+    text.match(/^(?:ውጤት)\s*#?(\d+)\s+(?:አብራራ|አጠቃልል)$/u) ||
+    text.match(/^(?:bu'aa)\s*#?(\d+)\s+(?:ibsi|cuunfi)$/u);
+  if (explainResultMatch) {
+    return { intent: 'explain_result_n', index: Number(explainResultMatch[1]) - 1 };
+  }
+  const suggestMatch = text.match(/^(?:suggest|suggestions for|search suggestions for|ሀሳብ ስጠኝ|ጥቆማዎች ለ|yaada barbaachaa)\s+(.+)$/u);
+  if (suggestMatch) {
+    return { intent: 'suggest_search', query: suggestMatch[1].trim() };
   }
 
   const siteSearchMatch = text.match(/^(?:search (?:this )?(?:site|website|page) for|በዚህ ድረ-ገጽ ውስጥ ፈልግ|weebsaayitii kana keessatti barbaadi)\s+(.+)$/);

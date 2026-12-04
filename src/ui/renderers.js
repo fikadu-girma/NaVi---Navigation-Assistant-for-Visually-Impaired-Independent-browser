@@ -308,23 +308,31 @@ export function renderToolbar(state) {
         </button>
       </div>
 
-      <form id="url-form" role="search" class="flex items-center flex-1 min-h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline px-gutter-md gap-gutter-sm focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
-        <span class="material-symbols-outlined text-light-tertiary dark:text-dark-tertiary text-title-lg" aria-hidden="true">${
-          activeTab.page?.isSecure ? 'lock' : 'public'
-        }</span>
-        <input
-          id="url-input"
-          type="search"
-          aria-label="${escapeHtml(t(lang, 'urlAria'))}"
-          value="${escapeHtml(getDisplayUrl(activeTab.url))}"
-          placeholder="${escapeHtml(t(lang, 'urlPlaceholder'))}"
-          class="flex-1 min-w-0 bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none"
-        >
-        <kbd class="hidden md:inline-block px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">Ctrl+L</kbd>
-        <button type="submit" aria-label="${escapeHtml(t(lang, 'urlGoAria'))}" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high">
-          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
-        </button>
-      </form>
+      <div class="relative flex-1 min-w-0">
+        <form id="url-form" role="search" class="flex items-center w-full min-h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline px-gutter-md gap-gutter-sm focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-2 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
+          <span class="material-symbols-outlined text-light-tertiary dark:text-dark-tertiary text-title-lg" aria-hidden="true">${
+            activeTab.page?.isSecure ? 'lock' : 'public'
+          }</span>
+          <input
+            id="url-input"
+            type="search"
+            role="combobox"
+            autocomplete="off"
+            aria-autocomplete="list"
+            aria-expanded="${Boolean(state.omnibox?.open && state.omnibox?.items?.length)}"
+            aria-controls="omnibox-suggestions"
+            aria-label="${escapeHtml(t(lang, 'urlAria'))}"
+            value="${escapeHtml(getDisplayUrl(activeTab.url))}"
+            placeholder="${escapeHtml(t(lang, 'urlPlaceholder'))}"
+            class="flex-1 min-w-0 bg-transparent border-0 p-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:outline-none"
+          >
+          <kbd class="hidden md:inline-block px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm">Ctrl+L</kbd>
+          <button type="submit" aria-label="${escapeHtml(t(lang, 'urlGoAria'))}" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">arrow_forward</span>
+          </button>
+        </form>
+        <div id="omnibox-suggestions" role="listbox" aria-label="${escapeHtml(t(lang, 'omniboxSuggestionsLabel'))}" class="hidden absolute left-0 right-0 top-full mt-1 z-50 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-2 border-light-primary dark:border-dark-primary shadow-xl overflow-hidden max-h-[340px] overflow-y-auto"></div>
+      </div>
     </div>
 
     <div class="flex items-center gap-gutter-sm">
@@ -904,6 +912,7 @@ export function renderReader(state) {
 
   const examPanelHtml = renderExamSection(tab, lang);
   const mediaSocialHtml = renderMediaAndSocialSection(state, tab, lang);
+  const searchResultsHtml = renderSearchResultsSection(page, lang);
 
   reader.innerHTML = `
     <header class="flex flex-col gap-gutter-sm pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant">
@@ -935,10 +944,215 @@ export function renderReader(state) {
     ${siteOverviewCardHtml}
     ${siteSearchHtml}
     ${quickDestinationsHtml}
-    <div class="flex flex-col gap-gutter-md">
+    ${searchResultsHtml}
+    <div class="flex flex-col gap-gutter-md ${page.isSearchPage && page.searchResults?.length ? 'sr-only' : ''}">
       ${blocksHtml}
     </div>
     ${pageInteractiveFooter}
+  `;
+}
+
+function renderSearchResultsSection(page, lang) {
+  if (!page?.isSearchPage) return '';
+  const results = page.searchResults || [];
+  const suggestions = page.relatedSuggestions || [];
+
+  const suggestionsHtml =
+    suggestions.length > 0
+      ? `<div class="flex flex-wrap items-center gap-gutter-xs pb-gutter-sm" role="group" aria-label="${escapeHtml(t(lang, 'relatedSearchesTitle'))}">
+          <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mr-1">${escapeHtml(t(lang, 'relatedSearchesTitle'))}:</span>
+          ${suggestions
+            .slice(0, 6)
+            .map(
+              (s) => `
+            <button
+              type="button"
+              data-action="search-query"
+              data-query="${escapeHtml(s)}"
+              class="px-gutter-md py-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary"
+            >
+              ${escapeHtml(s)}
+            </button>`
+            )
+            .join('')}
+        </div>`
+      : '';
+
+  if (results.length === 0) {
+    return `
+      <section aria-label="${escapeHtml(t(lang, 'noSearchResultsTitle'))}" class="flex flex-col gap-gutter-sm">
+        ${suggestionsHtml}
+      </section>
+    `;
+  }
+
+  return `
+    <section aria-label="${escapeHtml(page.title)}" class="flex flex-col gap-gutter-md">
+      <div class="flex flex-wrap items-center gap-gutter-xs">
+        <button type="button" data-action="read-search-results" class="inline-flex items-center gap-1 min-h-10 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm hover:opacity-95">
+          <span class="material-symbols-outlined text-body-md" aria-hidden="true">record_voice_over</span>
+          <span>${escapeHtml(t(lang, 'readAllResultsBtn'))}</span>
+        </button>
+        <button type="button" data-action="explain-search-results" class="inline-flex items-center gap-1 min-h-10 px-gutter-md rounded-full bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-sm hover:opacity-95">
+          <span class="material-symbols-outlined text-body-md" aria-hidden="true">auto_awesome</span>
+          <span>${escapeHtml(t(lang, 'explainAllResultsBtn'))}</span>
+        </button>
+      </div>
+      ${suggestionsHtml}
+      <ol class="flex flex-col gap-gutter-md" aria-label="${escapeHtml(page.title)}">
+        ${results
+          .map((res, idx) => {
+            const num = res.index || idx + 1;
+            const spokenDesc = `${num}. ${res.title}. ${res.displayHost || res.url}. ${res.snippet || ''}`;
+            return `
+            <li class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs hover:border-light-primary dark:hover:border-dark-primary transition-colors">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <span class="font-mono text-mono-sm text-light-tertiary dark:text-dark-tertiary truncate">${num}. ${escapeHtml(res.url)}</span>
+                <span class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container shrink-0">${escapeHtml(res.source || 'Web')}</span>
+              </div>
+              <h3 class="font-headline text-headline-md text-light-primary dark:text-dark-primary">
+                <button
+                  type="button"
+                  data-action="navigate-link"
+                  data-url="${escapeHtml(res.url)}"
+                  class="text-left hover:underline focus:underline"
+                >
+                  ${escapeHtml(res.title)}
+                </button>
+              </h3>
+              ${
+                res.snippet
+                  ? `<p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface text-pretty">${escapeHtml(res.snippet)}</p>`
+                  : ''
+              }
+              <div class="flex flex-wrap gap-gutter-xs pt-gutter-xs">
+                <button
+                  type="button"
+                  data-action="navigate-link"
+                  data-url="${escapeHtml(res.url)}"
+                  class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm hover:opacity-95"
+                >
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">open_in_browser</span>
+                  <span>${escapeHtml(t(lang, 'openInNaviBtn'))}</span>
+                </button>
+                <button
+                  type="button"
+                  data-action="speak-text"
+                  data-speak="${escapeHtml(spokenDesc)}"
+                  class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary font-label text-label-sm hover:opacity-95"
+                >
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">volume_up</span>
+                  <span>${escapeHtml(t(lang, 'readResultBtn'))}</span>
+                </button>
+                <button
+                  type="button"
+                  data-action="explain-search-result"
+                  data-result-index="${idx}"
+                  class="inline-flex items-center gap-1 min-h-9 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-light-primary"
+                >
+                  <span class="material-symbols-outlined text-body-md text-light-secondary dark:text-dark-secondary" aria-hidden="true">auto_awesome</span>
+                  <span>${escapeHtml(t(lang, 'explainWithGeminiBtn'))}</span>
+                </button>
+              </div>
+            </li>`;
+          })
+          .join('')}
+      </ol>
+    </section>
+  `;
+}
+
+export function renderOmniboxSuggestions(state) {
+  const box = document.getElementById('omnibox-suggestions');
+  const input = document.getElementById('url-input');
+  if (!box || !input) return;
+
+  const items = state.omnibox?.items || [];
+  const isOpen = Boolean(state.omnibox?.open && items.length > 0);
+  input.setAttribute('aria-expanded', String(isOpen));
+
+  if (!isOpen) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    input.removeAttribute('aria-activedescendant');
+    return;
+  }
+
+  const activeIdx = state.omnibox.activeIndex ?? -1;
+  if (activeIdx >= 0 && items[activeIdx]) {
+    input.setAttribute('aria-activedescendant', `omnibox-opt-${activeIdx}`);
+  } else {
+    input.removeAttribute('aria-activedescendant');
+  }
+
+  box.classList.remove('hidden');
+  box.innerHTML = items
+    .map((item, idx) => {
+      const selected = idx === activeIdx;
+      const icon =
+        item.kind === 'url'
+          ? 'public'
+          : item.kind === 'bookmark'
+          ? 'bookmark'
+          : item.kind === 'history'
+          ? 'history'
+          : 'search';
+      return `
+        <button
+          id="omnibox-opt-${idx}"
+          type="button"
+          role="option"
+          aria-selected="${selected}"
+          data-action="pick-omnibox-item"
+          data-index="${idx}"
+          class="w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm border-b last:border-b-0 border-light-outline-variant dark:border-dark-outline-variant ${
+            selected
+              ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
+              : 'hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low'
+          }"
+        >
+          <span class="flex items-center gap-gutter-sm min-w-0 flex-1">
+            <span class="material-symbols-outlined text-title-md text-light-secondary dark:text-dark-secondary shrink-0" aria-hidden="true">${icon}</span>
+            <span class="flex flex-col min-w-0">
+              <span class="font-body text-body-md truncate">${escapeHtml(item.label)}</span>
+              ${item.sublabel ? `<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">${escapeHtml(item.sublabel)}</span>` : ''}
+            </span>
+          </span>
+          <span class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container shrink-0">${escapeHtml(item.badge || '')}</span>
+        </button>
+      `;
+    })
+    .join('');
+}
+
+export function renderVoiceSuggestions(state) {
+  const box = document.getElementById('voice-suggestions');
+  if (!box) return;
+  const items = state.voiceSuggestions?.items || [];
+  if (items.length === 0) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const lang = normalizeAppLanguage(state.settings.language);
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <p class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${escapeHtml(t(lang, 'voiceSuggestionsLabel'))}</p>
+    <div class="flex flex-wrap gap-gutter-xs">
+      ${items
+        .map(
+          (item) => `
+        <button
+          type="button"
+          data-action="run-voice-sample"
+          data-command="${escapeHtml(item)}"
+          class="px-gutter-md py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm"
+        >
+          ${escapeHtml(item)}
+        </button>`
+        )
+        .join('')}
+    </div>
   `;
 }
 
@@ -1367,9 +1581,10 @@ export function renderModal(state, voices = []) {
         ${escapeHtml(t(lang, 'modalVoiceHint'))}
       </p>
       <form id="voice-command-form" class="flex gap-gutter-sm">
-        <input id="voice-command-input" type="text" autofocus placeholder="${escapeHtml(t(lang, 'modalVoicePlaceholder'))}" class="flex-1 min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
+        <input id="voice-command-input" type="text" autocomplete="off" autofocus placeholder="${escapeHtml(t(lang, 'modalVoicePlaceholder'))}" class="flex-1 min-h-11 px-gutter-md rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline font-body text-body-md">
         <button type="submit" class="min-h-11 px-gutter-lg rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md">${escapeHtml(t(lang, 'modalVoiceRun'))}</button>
       </form>
+      <div id="voice-suggestions" class="hidden flex-col gap-gutter-xs" role="listbox" aria-label="${escapeHtml(t(lang, 'voiceSuggestionsLabel'))}"></div>
       <div class="flex flex-wrap gap-gutter-xs">
         ${(Array.isArray(samples) ? samples : [])
           .map(

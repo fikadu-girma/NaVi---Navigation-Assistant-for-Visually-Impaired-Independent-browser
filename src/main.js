@@ -8,9 +8,16 @@ import {
   buildWelcomePage,
   buildYouTubeSearchPage,
   getNavigationGuideSections,
+  getQuickSites,
 } from '../shared/default-pages.js';
 import { getLanguageMeta, normalizeAppLanguage, t } from '../shared/i18n.js';
-import { buildElementDirectorySpeech, matchPageElement, parseVoiceCommand, summarizePage } from '../shared/ai-engine.js';
+import {
+  buildElementDirectorySpeech,
+  buildSearchResultsSpeech,
+  matchPageElement,
+  parseVoiceCommand,
+  summarizePage,
+} from '../shared/ai-engine.js';
 import {
   formatExamReviewSpeech,
   formatQuestionForSpeech,
@@ -35,15 +42,23 @@ import {
   renderAiDrawer,
   renderMobileDock,
   renderModal,
+  renderOmniboxSuggestions,
   renderReader,
   renderTabStrip,
   renderToolbar,
+  renderVoiceSuggestions,
 } from './ui/renderers.js';
 
 const state = createInitialStore();
+state.omnibox = { open: false, query: '', items: [], activeIndex: -1 };
+state.voiceSuggestions = { items: [] };
 let webviewEl = null;
 let webviewPreloadPath = '';
 let lastWebviewUrl = '';
+let omniboxSuggestTimer = null;
+let omniboxSeq = 0;
+let voiceSuggestTimer = null;
+let voiceSuggestSeq = 0;
 
 const tts = new NaviTTSEngine({
   onStateChange: (status, idx) => {
@@ -363,7 +378,7 @@ function renderLiveWebviewSection() {
       <div class="w-full h-full flex flex-col">
         <div class="px-gutter-md py-gutter-xs bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm flex items-center justify-between gap-gutter-sm">
           <span>${escapeHtml(t(lang, 'mobileIframeNote'))}</span>
-          <a href="${escapeHtml(tab.url)}" target="_blank" rel="noopener noreferrer" class="underline font-semibold shrink-0">${escapeHtml(t(lang, 'openInNewTab'))}</a>
+          <button type="button" data-action="set-view-mode" data-mode="reader" class="underline font-semibold shrink-0">${escapeHtml(t(lang, 'readerViewBtn'))}</button>
         </div>
         <iframe src="${escapeHtml(tab.url)}" title="${escapeHtml(tab.title)}" class="w-full flex-1 border-0 bg-white" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
       </div>
@@ -371,9 +386,189 @@ function renderLiveWebviewSection() {
   }
 }
 
+function buildLocalOmniboxSuggestions(rawInput) {
+  const lang = normalizeAppLanguage(state.settings.language);
+  const trimmed = (rawInput || '').trim();
+  const items = [];
+  const seenTargets = new Set();
+  const addItem = (item) => {
+    const key = `${item.kind}:${item.target}`.toLowerCase();
+    if (!seenTargets.has(key)) {
+      seenTargets.add(key);
+      items.push(item);
+    }
+  };
+
+  if (trimmed) {
+    const parsed = normalizeUrlInput(trimmed);
+    if (parsed.type === 'url' || parsed.type === 'internal') {
+      addItem({
+        kind: 'url',
+        label: t(lang, 'omniboxGoUrl', { url: parsed.url }),
+        sublabel: parsed.url,
+        badge: 'URL',
+        target: parsed.url,
+      });
+    } else {
+      addItem({
+        kind: 'search',
+        label: t(lang, 'omniboxSearchWeb', { query: parsed.query }),
+        sublabel: '',
+        badge: t(lang, 'omniboxSuggestionTag'),
+        target: parsed.query,
+      });
+    }
+  }
+
+  const q = trimmed.toLowerCase();
+  for (const b of state.bookmarks || []) {
+    if (!q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q)) {
+      addItem({
+        kind: 'bookmark',
+        label: b.title,
+        sublabel: b.url,
+        badge: t(lang, 'omniboxBookmarkTag'),
+        target: b.url,
+      });
+    }
+    if (items.length >= 5) break;
+  }
+
+  for (const h of state.historyEntries || []) {
+    if (!q || h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q)) {
+      addItem({
+        kind: 'history',
+        label: h.title,
+        sublabel: h.url,
+        badge: t(lang, 'omniboxHistoryTag'),
+        target: h.url,
+      });
+    }
+    if (items.length >= 7) break;
+  }
+
+  for (const s of getQuickSites(lang)) {
+    if (!q || s.title.toLowerCase().includes(q) || s.displayUrl.toLowerCase().includes(q)) {
+      addItem({
+        kind: 'bookmark',
+        label: s.title,
+        sublabel: s.url,
+        badge: t(lang, 'omniboxShortcutTag'),
+        target: s.url,
+      });
+    }
+    if (items.length >= 8) break;
+  }
+
+  return items;
+}
+
+function closeOmnibox() {
+  if (!state.omnibox.open) return;
+  state.omnibox = { open: false, query: '', items: [], activeIndex: -1 };
+  renderOmniboxSuggestions(state);
+}
+
+function triggerOmniboxSuggest(rawInput) {
+  const lang = normalizeAppLanguage(state.settings.language);
+  const query = (rawInput || '').trim();
+  const localItems = buildLocalOmniboxSuggestions(query);
+  state.omnibox = { open: localItems.length > 0, query, items: localItems, activeIndex: -1 };
+  renderOmniboxSuggestions(state);
+
+  if (omniboxSuggestTimer) clearTimeout(omniboxSuggestTimer);
+  if (!query || query.length < 2 || /^https?:\/\//i.test(query) || /^navi:\/\//i.test(query)) return;
+
+  const seq = ++omniboxSeq;
+  omniboxSuggestTimer = setTimeout(async () => {
+    const res = await platformBridge.suggestSearch(query, lang);
+    if (seq !== omniboxSeq || !state.omnibox.open) return;
+    const liveList = res?.suggestions || [];
+    const merged = [...localItems];
+    const seenLabels = new Set(merged.map((m) => m.target.toLowerCase()));
+    for (const sug of liveList) {
+      if (!seenLabels.has(sug.toLowerCase())) {
+        seenLabels.add(sug.toLowerCase());
+        merged.push({
+          kind: 'search',
+          label: sug,
+          sublabel: '',
+          badge: t(lang, 'omniboxSuggestionTag'),
+          target: sug,
+        });
+      }
+      if (merged.length >= 10) break;
+    }
+    state.omnibox = { ...state.omnibox, items: merged };
+    renderOmniboxSuggestions(state);
+  }, 180);
+}
+
+function triggerVoiceModalSuggest(rawInput) {
+  const lang = normalizeAppLanguage(state.settings.language);
+  const query = (rawInput || '').trim();
+  if (voiceSuggestTimer) clearTimeout(voiceSuggestTimer);
+  if (!query || query.length < 2) {
+    state.voiceSuggestions = { items: [] };
+    renderVoiceSuggestions(state);
+    return;
+  }
+  const seq = ++voiceSuggestSeq;
+  voiceSuggestTimer = setTimeout(async () => {
+    const res = await platformBridge.suggestSearch(query, lang);
+    if (seq !== voiceSuggestSeq || state.activeModal !== 'voice') return;
+    const items = (res?.suggestions || []).slice(0, 6);
+    state.voiceSuggestions = { items };
+    renderVoiceSuggestions(state);
+  }, 180);
+}
+
+function speakSearchResults(specificIndex = null) {
+  const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
+  const speech = buildSearchResultsSpeech(tab.page, lang, specificIndex);
+  state.statusText = speech.slice(0, 120) + (speech.length > 120 ? '...' : '');
+  renderToolbar(state);
+  tts.speakOneShot(speech);
+}
+
+async function explainSearchResultsWithAi(specificIndex = null) {
+  const tab = getActiveTab(state);
+  const lang = normalizeAppLanguage(state.settings.language);
+  const results = tab.page?.searchResults || [];
+  if (results.length === 0) {
+    await handleAiAction('summary');
+    return;
+  }
+  if (typeof specificIndex === 'number' && results[specificIndex]) {
+    const item = results[specificIndex];
+    const prompt =
+      lang === 'am'
+        ? `ይህን የፍለጋ ውጤት እና ድረ-ገጽ በቀላሉ አብራራ፦ "${item.title}" (${item.url}) — ${item.snippet}`
+        : lang === 'om'
+        ? `Bu'aa barbaachaa fi weebsaayitii kana salphaatti ibsi: "${item.title}" (${item.url}) — ${item.snippet}`
+        : `Explain what this search result website is about and whether it helps answer "${tab.page.searchQuery}": "${item.title}" (${item.url}) — ${item.snippet}`;
+    await handleAiAction('qa', prompt);
+    return;
+  }
+
+  const summaryList = results
+    .slice(0, 6)
+    .map((r) => `${r.index}. ${r.title} (${r.displayHost}): ${r.snippet}`)
+    .join('\n');
+  const prompt =
+    lang === 'am'
+      ? `ለ"${tab.page.searchQuery}" የተገኙትን እነዚህን የፍለጋ ውጤቶች አጠቃልልና በጣም ጠቃሚውን ምረጥ፦\n${summaryList}`
+      : lang === 'om'
+      ? `Bu'aawwan barbaachaa "${tab.page.searchQuery}"f argaman kana cuunfiitii isa gaarii ibsi:\n${summaryList}`
+      : `Summarize these search results for "${tab.page.searchQuery}" and highlight the best sites to open:\n${summaryList}`;
+  await handleAiAction('qa', prompt);
+}
+
 async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {}) {
   const tab = getActiveTab(state);
   const lang = normalizeAppLanguage(state.settings.language);
+  closeOmnibox();
   const parsed = normalizeUrlInput(rawInput);
 
   tts.stop(false);
@@ -421,9 +616,17 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
     state.statusText = t(lang, 'statusSearching', { query: parsed.query });
     renderAll();
 
-    const searchRes = await platformBridge.searchWeb(parsed.query, lang);
+    const [searchRes, suggestRes] = await Promise.all([
+      platformBridge.searchWeb(parsed.query, lang),
+      platformBridge.suggestSearch(parsed.query, lang).catch(() => ({ suggestions: [] })),
+    ]);
     tab.loading = false;
-    const page = buildSearchResultsPage(parsed.query, searchRes.results || [], lang);
+    const page = buildSearchResultsPage(
+      parsed.query,
+      searchRes.results || [],
+      lang,
+      suggestRes?.suggestions || []
+    );
     tab.page = page;
     tab.activeParagraphIndex = 0;
     tab.summaryBullets = summarizePage(page, lang);
@@ -458,6 +661,13 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
   tab.loading = false;
 
   if (!res.ok || !res.page) {
+    if (platformBridge.isDesktopElectron) {
+      // Fall back to live Chromium <webview> inside Navi if static fetch was blocked or JS-only
+      state.viewMode = 'split';
+      state.statusText = t(lang, 'statusLoadingUrl', { title: tab.title });
+      renderAll();
+      return;
+    }
     tab.error = res.error || `Could not load ${targetUrl}.`;
     state.statusText = t(lang, 'statusLoadError', { url: targetUrl });
     renderAll();
@@ -493,7 +703,10 @@ async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {
     links: res.page.links?.length || 0,
   });
 
-  if (platformBridge.isDesktopElectron && (res.page.socialPlatform || res.page.media)) {
+  if (
+    platformBridge.isDesktopElectron &&
+    (res.page.socialPlatform || res.page.media || (res.page.speakableBlocks?.length || 0) === 0)
+  ) {
     state.viewMode = 'split';
   }
   renderAll();
@@ -1230,6 +1443,36 @@ async function handleVoiceTranscript(transcript) {
     case 'read_everything':
       speakDirectory('everything');
       break;
+    case 'read_results':
+      speakSearchResults();
+      break;
+    case 'read_result_n':
+      speakSearchResults(cmd.index);
+      break;
+    case 'explain_results':
+      await explainSearchResultsWithAi();
+      break;
+    case 'explain_result_n':
+      await explainSearchResultsWithAi(cmd.index);
+      break;
+    case 'suggest_search': {
+      const sugRes = await platformBridge.suggestSearch(cmd.query, lang);
+      const list = sugRes?.suggestions || [];
+      if (list.length > 0) {
+        state.voiceSuggestions = { items: list.slice(0, 6) };
+        const spoken = t(lang, 'suggestionsSpokenPrefix', {
+          query: cmd.query,
+          items: list.slice(0, 5).join(', '),
+        });
+        state.statusText = spoken;
+        renderToolbar(state);
+        tts.speakOneShot(spoken);
+      } else {
+        tts.speakOneShot(t(lang, 'noSuggestionsSpoken', { query: cmd.query }));
+        await navigateTo(cmd.query, { autoSpeak: true });
+      }
+      break;
+    }
     case 'back':
       triggerHistory(-1);
       break;
@@ -1538,11 +1781,56 @@ function toggleBookmark() {
 function wireEventDelegation() {
   const app = document.getElementById('app');
 
+  app.addEventListener('input', (e) => {
+    if (e.target.id === 'url-input') {
+      triggerOmniboxSuggest(e.target.value);
+      return;
+    }
+    if (e.target.id === 'voice-command-input') {
+      triggerVoiceModalSuggest(e.target.value);
+    }
+  });
+
+  app.addEventListener('keydown', (e) => {
+    if (e.target.id !== 'url-input') return;
+    const items = state.omnibox?.items || [];
+    if (!state.omnibox?.open || items.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = (state.omnibox.activeIndex + 1) % items.length;
+      state.omnibox.activeIndex = next;
+      renderOmniboxSuggestions(state);
+      const chosen = items[next];
+      if (chosen) {
+        state.statusText = chosen.label;
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = state.omnibox.activeIndex <= 0 ? items.length - 1 : state.omnibox.activeIndex - 1;
+      state.omnibox.activeIndex = prev;
+      renderOmniboxSuggestions(state);
+      const chosen = items[prev];
+      if (chosen) {
+        state.statusText = chosen.label;
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeOmnibox();
+    } else if (e.key === 'Enter' && state.omnibox.activeIndex >= 0 && items[state.omnibox.activeIndex]) {
+      e.preventDefault();
+      const picked = items[state.omnibox.activeIndex];
+      closeOmnibox();
+      navigateTo(picked.target, { autoSpeak: true });
+    }
+  });
+
   app.addEventListener('submit', (e) => {
     if (e.target.id === 'url-form') {
       e.preventDefault();
       const input = document.getElementById('url-input');
       if (input && input.value.trim()) {
+        closeOmnibox();
         navigateTo(input.value.trim());
       }
       return;
@@ -1588,6 +1876,11 @@ function wireEventDelegation() {
   });
 
   app.addEventListener('click', (e) => {
+    // Close omnibox if clicking outside #url-form / #omnibox-suggestions
+    if (!e.target.closest('#url-form') && !e.target.closest('#omnibox-suggestions')) {
+      closeOmnibox();
+    }
+
     // Close modal if user clicked dark backdrop outside dialog
     if (e.target.id === 'navi-modal-layer') {
       state.activeModal = null;
@@ -1638,6 +1931,27 @@ function wireEventDelegation() {
       case 'navigate-link':
         state.activeModal = null;
         if (actionEl.dataset.url) navigateTo(actionEl.dataset.url);
+        break;
+      case 'pick-omnibox-item': {
+        const idx = Number(actionEl.dataset.index ?? -1);
+        const picked = state.omnibox?.items?.[idx];
+        closeOmnibox();
+        if (picked?.target) {
+          navigateTo(picked.target, { autoSpeak: true });
+        }
+        break;
+      }
+      case 'search-query':
+        if (actionEl.dataset.query) navigateTo(actionEl.dataset.query, { autoSpeak: true });
+        break;
+      case 'read-search-results':
+        speakSearchResults();
+        break;
+      case 'explain-search-results':
+        explainSearchResultsWithAi();
+        break;
+      case 'explain-search-result':
+        explainSearchResultsWithAi(Number(actionEl.dataset.resultIndex ?? 0));
         break;
       case 'toggle-mic':
         voice.start();
@@ -2035,6 +2349,12 @@ async function bootstrap() {
 
   if (platformBridge.isDesktopElectron) {
     webviewPreloadPath = await platformBridge.getWebviewPreloadPath();
+    platformBridge.onOpenUrlInNavi((url) => {
+      if (url) {
+        openNewTab('navi://home');
+        navigateTo(url, { autoSpeak: true });
+      }
+    });
   }
 
   const saved = await platformBridge.loadState();

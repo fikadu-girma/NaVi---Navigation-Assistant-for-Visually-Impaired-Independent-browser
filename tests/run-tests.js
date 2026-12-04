@@ -5,10 +5,11 @@ import { Readability } from '@mozilla/readability';
 import JSZip from 'jszip';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractPageFromDocument, normalizeUrlInput, stripTrackingParams } from '../shared/extractor.js';
-import { detectSocialPlatform, extractYouTubeVideoId, fetchAndExtractPage, parseYouTubeSearchHtml, submitOnlineExam } from '../shared/web-service.js';
+import { detectSocialPlatform, extractYouTubeVideoId, fetchAndExtractPage, getSearchSuggestions, parseYouTubeSearchHtml, submitOnlineExam } from '../shared/web-service.js';
 import {
   answerQuestion,
   buildElementDirectorySpeech,
+  buildSearchResultsSpeech,
   explainSimply,
   extractKeyTerms,
   matchPageElement,
@@ -465,6 +466,21 @@ startxref
   console.log('PASS: External Gemini AI helper builds valid multilingual requests');
   passed += 1;
 
+  // Search suggestions provider test across en, am, om (mocked fetch)
+  const mockSuggestFetch = async (url) => {
+    if (url.includes('suggestqueries.google.com')) {
+      return {
+        ok: true,
+        json: async () => ['query', ['suggestion one', 'suggestion two']],
+      };
+    }
+    return { ok: true, json: async () => ['query', ['suggestion two', 'suggestion three']] };
+  };
+  const sugs = await getSearchSuggestions('ኢትዮጵያ', mockSuggestFetch, 'am');
+  assert.deepEqual(sugs, ['suggestion one', 'suggestion two', 'suggestion three']);
+  console.log('PASS: Multilingual search suggestions merge and deduplicate autocomplete feeds');
+  passed += 1;
+
   console.log(`\nAll ${passed} Navi Browser core tests passed.`);
 }
 
@@ -717,6 +733,50 @@ test('Exam engine & TTS/Voice engines support Amharic and Afaan Oromo cleanly', 
   assert.equal(mapLanguageToRecognitionLocale('en'), 'en-US');
   assert.equal(mapLanguageToRecognitionLocale('am'), 'am-ET');
   assert.equal(mapLanguageToRecognitionLocale('om'), 'om-ET');
+});
+
+test('Smart URL recognition, search results speech, and multilingual search voice commands work cleanly', () => {
+  // Decimals are recognized as search queries, not domains
+  assert.deepEqual(normalizeUrlInput('3.14'), { type: 'search', query: '3.14' });
+  assert.deepEqual(normalizeUrlInput('127.0.0.1:4173'), { type: 'url', url: 'http://127.0.0.1:4173/' });
+  assert.deepEqual(normalizeUrlInput('ኢትዮጵያ ዜና'), { type: 'search', query: 'ኢትዮጵያ ዜና' });
+  assert.deepEqual(normalizeUrlInput('am.wikipedia.org'), { type: 'url', url: 'https://am.wikipedia.org/' });
+
+  const results = [
+    {
+      title: 'Solar eclipse - Wikipedia',
+      url: 'https://en.wikipedia.org/wiki/Solar_eclipse',
+      snippet: 'A solar eclipse occurs when the Moon passes between Earth and the Sun.',
+      source: 'DuckDuckGo',
+    },
+    {
+      title: 'NASA Eclipse Web Site',
+      url: 'https://eclipse.gsfc.nasa.gov/solar.html',
+      snippet: 'Maps and predictions for solar eclipses.',
+      source: 'DuckDuckGo',
+    },
+  ];
+  const searchPageEn = buildSearchResultsPage('solar eclipse', results, 'en', ['solar eclipse 2026']);
+  assert.equal(searchPageEn.searchResults[0].displayHost, 'en.wikipedia.org');
+  assert.deepEqual(searchPageEn.relatedSuggestions, ['solar eclipse 2026']);
+  const enSpeech = buildSearchResultsSpeech(searchPageEn, 'en');
+  assert.ok(enSpeech.includes('Result 1: Solar eclipse - Wikipedia'));
+  assert.ok(enSpeech.includes('en.wikipedia.org'));
+  assert.ok(buildSearchResultsSpeech(searchPageEn, 'am').includes('ውጤት 1'));
+  assert.ok(buildSearchResultsSpeech(searchPageEn, 'om').includes("Bu'aa 1"));
+
+  assert.equal(matchPageElement(searchPageEn, 'result 1').item.href, 'https://en.wikipedia.org/wiki/Solar_eclipse');
+  assert.equal(matchPageElement(searchPageEn, '2').item.href, 'https://eclipse.gsfc.nasa.gov/solar.html');
+
+  assert.deepEqual(parseVoiceCommand('read results'), { intent: 'read_results' });
+  assert.deepEqual(parseVoiceCommand('ውጤቶችን አንብብ'), { intent: 'read_results' });
+  assert.deepEqual(parseVoiceCommand("bu'aawwan dubbisi"), { intent: 'read_results' });
+  assert.deepEqual(parseVoiceCommand('read result 2'), { intent: 'read_result_n', index: 1 });
+  assert.deepEqual(parseVoiceCommand('explain results'), { intent: 'explain_results' });
+  assert.deepEqual(parseVoiceCommand('explain result 1'), { intent: 'explain_result_n', index: 0 });
+  assert.deepEqual(parseVoiceCommand('ውጤት 1 አብራራ'), { intent: 'explain_result_n', index: 0 });
+  assert.deepEqual(parseVoiceCommand("bu'aa 1 ibsi"), { intent: 'explain_result_n', index: 0 });
+  assert.deepEqual(parseVoiceCommand('suggest solar eclipse'), { intent: 'suggest_search', query: 'solar eclipse' });
 });
 
 runAsyncTests();

@@ -71,20 +71,22 @@ export function stripTrackingParams(rawUrl) {
 export function normalizeUrlInput(input) {
   const trimmed = (input || '').trim();
   if (!trimmed) return { type: 'internal', url: 'navi://home' };
-  if (trimmed.startsWith('navi://')) return { type: 'internal', url: trimmed };
+  if (/^navi:\/\//i.test(trimmed)) return { type: 'internal', url: trimmed };
 
   const hasProtocol = /^https?:\/\//i.test(trimmed);
   if (hasProtocol) {
     return { type: 'url', url: stripTrackingParams(trimmed) };
   }
 
-  const looksLikeDomain =
-    !/\s/.test(trimmed) &&
-    (/^localhost(:\d+)?(\/.*)?$/i.test(trimmed) ||
-      /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/.*)?$/i.test(trimmed));
+  const noSpaces = !/\s/.test(trimmed);
+  const isLocalhost = /^localhost(:\d+)?(\/.*)?$/i.test(trimmed);
+  const isIpv4 = /^(?:\d{1,3}\.){3}\d{1,3}(:\d+)?(\/.*)?$/.test(trimmed);
+  // Require at least one dot and a TLD ending in 2+ letters (avoids treating decimals like "3.14" as URLs)
+  const isDomain = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#].*)?$/i.test(trimmed);
 
-  if (looksLikeDomain) {
-    return { type: 'url', url: stripTrackingParams(`https://${trimmed}`) };
+  if (noSpaces && (isLocalhost || isIpv4 || isDomain)) {
+    const scheme = isLocalhost || isIpv4 ? 'http://' : 'https://';
+    return { type: 'url', url: stripTrackingParams(`${scheme}${trimmed}`) };
   }
 
   return { type: 'search', query: trimmed };

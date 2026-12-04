@@ -6,7 +6,7 @@ import { parseHTML } from 'linkedom';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
 import { getExternalAiDefaults, handleExternalAI, loadEnvFile } from '../shared/external-ai.js';
-import { fetchAndExtractPage, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
+import { fetchAndExtractPage, getSearchSuggestions, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
 
 loadEnvFile();
 
@@ -69,10 +69,10 @@ function createMainWindow() {
     },
   });
 
-  // Allow safe external links that request a new window to open cleanly
+  // Keep links that request a new window inside Navi instead of opening external browsers
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      shell.openExternal(url);
+    if (/^https?:\/\//i.test(url) && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('navi:open-url-in-navi', url);
     }
     return { action: 'deny' };
   });
@@ -105,11 +105,31 @@ function createMainWindow() {
   }
 }
 
+app.on('web-contents-created', (_event, contents) => {
+  if (contents.getType() === 'webview') {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url) && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('navi:open-url-in-navi', url);
+      }
+      return { action: 'deny' };
+    });
+  }
+});
+
 app.whenReady().then(() => {
   setupPrivacyPartition();
 
   ipcMain.handle('navi:get-ai-defaults', () => {
     return getExternalAiDefaults();
+  });
+
+  ipcMain.handle('navi:suggest-search', async (_event, query, lang = 'en') => {
+    try {
+      const suggestions = await getSearchSuggestions(query, net.fetch.bind(net), lang);
+      return { ok: true, suggestions };
+    } catch {
+      return { ok: false, suggestions: [] };
+    }
   });
 
   ipcMain.handle('navi:fetch-page', async (_event, url, lang = 'en') => {

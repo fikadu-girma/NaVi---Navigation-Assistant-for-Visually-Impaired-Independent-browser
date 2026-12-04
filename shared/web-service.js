@@ -247,6 +247,77 @@ export async function searchWeb(query, fetchImpl = fetch, lang = 'en') {
   return [];
 }
 
+/**
+ * Live search autocomplete suggestions across English, Amharic, and Afaan Oromo.
+ * Combines Google Suggest (language-aware hl=en/am/om) with DuckDuckGo Autocomplete
+ * and Wikipedia OpenSearch fallback.
+ */
+export async function getSearchSuggestions(query, fetchImpl = fetch, lang = 'en') {
+  const cleanQuery = (query || '').trim();
+  if (!cleanQuery || cleanQuery.length < 1) return [];
+
+  const hl = /[\u1200-\u137F]/.test(cleanQuery) || lang === 'am' ? 'am' : lang === 'om' ? 'om' : 'en';
+  const results = [];
+  const seen = new Set();
+  const addSuggestion = (item) => {
+    const val = String(item || '').trim();
+    const key = val.toLowerCase();
+    if (val && !seen.has(key)) {
+      seen.add(key);
+      results.push(val);
+    }
+  };
+
+  // Query Google Suggest & DuckDuckGo Autocomplete in parallel with short timeout
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const ggUrl = `https://suggestqueries.google.com/complete/search?client=firefox&hl=${encodeURIComponent(hl)}&q=${encodeURIComponent(cleanQuery)}`;
+    const ddgUrl = `https://duckduckgo.com/ac/?q=${encodeURIComponent(cleanQuery)}&type=list`;
+
+    const [ggRes, ddgRes] = await Promise.allSettled([
+      fetchImpl(ggUrl, { signal: controller.signal, headers: { 'User-Agent': STANDARD_USER_AGENT } }).then((r) =>
+        r.ok ? r.json() : null
+      ),
+      fetchImpl(ddgUrl, { signal: controller.signal, headers: { 'User-Agent': STANDARD_USER_AGENT } }).then((r) =>
+        r.ok ? r.json() : null
+      ),
+    ]);
+
+    if (ggRes.status === 'fulfilled' && Array.isArray(ggRes.value?.[1])) {
+      ggRes.value[1].forEach(addSuggestion);
+    }
+    if (ddgRes.status === 'fulfilled' && Array.isArray(ddgRes.value?.[1])) {
+      ddgRes.value[1].forEach(addSuggestion);
+    }
+  } catch {
+    // ignore timeout/network errors
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (results.length > 0) {
+    return results.slice(0, 8);
+  }
+
+  // Fallback: Wikipedia OpenSearch titles
+  try {
+    const wikiHost = getWikipediaHost(lang, cleanQuery);
+    const wikiUrl = `https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(cleanQuery)}&limit=6&namespace=0&format=json`;
+    const res = await fetchImpl(wikiUrl, { headers: { 'User-Agent': WIKIMEDIA_USER_AGENT } });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.[1])) {
+        data[1].forEach(addSuggestion);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return results.slice(0, 8);
+}
+
 export function extractYouTubeVideoId(rawUrl) {
   try {
     const u = new URL(rawUrl);

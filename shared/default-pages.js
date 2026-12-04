@@ -1236,7 +1236,7 @@ export function buildHomePage(lang = 'en') {
   };
 }
 
-export function buildSearchResultsPage(query, results = [], lang = 'en') {
+export function buildSearchResultsPage(query, results = [], lang = 'en', relatedSuggestions = []) {
   const code = normalizeAppLanguage(lang);
   const headingText =
     code === 'am'
@@ -1256,7 +1256,24 @@ export function buildSearchResultsPage(query, results = [], lang = 'en') {
     },
   ];
 
-  if (results.length === 0) {
+  const normalizedResults = results.map((res, idx) => {
+    let displayHost = '';
+    try {
+      displayHost = new URL(res.url).hostname.replace(/^www\./, '');
+    } catch {
+      displayHost = res.url || '';
+    }
+    return {
+      index: idx + 1,
+      title: res.title || displayHost || res.url,
+      url: res.url,
+      displayHost,
+      snippet: res.snippet || '',
+      source: res.source || 'Web',
+    };
+  });
+
+  if (normalizedResults.length === 0) {
     blocks.push({
       id: 'block-2',
       type: 'paragraph',
@@ -1270,11 +1287,17 @@ export function buildSearchResultsPage(query, results = [], lang = 'en') {
       links: [],
     });
   } else {
-    results.forEach((res, idx) => {
+    normalizedResults.forEach((res) => {
+      const spokenLine =
+        code === 'am'
+          ? `ውጤት ${res.index}፦ ${res.title} (${res.displayHost})። ${res.snippet || ''}`
+          : code === 'om'
+          ? `Bu'aa ${res.index}: ${res.title} (${res.displayHost}). ${res.snippet || ''}`
+          : `Result ${res.index}: ${res.title} (${res.displayHost}). ${res.snippet || ''}`;
       blocks.push({
-        id: `block-res-${idx + 1}`,
+        id: `block-res-${res.index}`,
         type: 'paragraph',
-        text: `${idx + 1}. ${res.title} — ${res.snippet || res.url}`,
+        text: spokenLine.trim(),
         sectionTitle: headingText,
         links: [{ text: res.title, href: res.url }],
         searchResult: res,
@@ -1288,30 +1311,31 @@ export function buildSearchResultsPage(query, results = [], lang = 'en') {
     siteName: code === 'am' ? 'የNavi ድረ-ገጽ ፍለጋ' : code === 'om' ? 'Barbaacha Weebii Navi' : 'Navi Web Search',
     byline:
       code === 'am'
-        ? `ለ"${query}" ${results.length} ተደራሽ ውጤቶች`
+        ? `ለ"${query}" ${normalizedResults.length} ተደራሽ ውጤቶች`
         : code === 'om'
-        ? `Bu'aawwan dhaqqabamoo ${results.length} "${query}"f`
-        : `${results.length} accessible web results for "${query}"`,
+        ? `Bu'aawwan dhaqqabamoo ${normalizedResults.length} "${query}"f`
+        : `${normalizedResults.length} accessible web results for "${query}"`,
     isSecure: true,
     isSearchPage: true,
     searchQuery: query,
-    searchResults: results,
+    searchResults: normalizedResults,
+    relatedSuggestions: Array.isArray(relatedSuggestions) ? relatedSuggestions : [],
     headings: [{ id: 'heading-1', level: 2, text: headingText, blockIndex: 0 }],
     landmarks: [{ role: 'main', label: headingText }],
     images: [],
     icons: [],
     buttons: [],
     forms: [],
-    links: results.map((r, idx) => ({ index: idx + 1, text: r.title, href: r.url, region: 'Main content' })),
+    links: normalizedResults.map((r) => ({ index: r.index, text: r.title, href: r.url, region: r.displayHost || 'Main content' })),
     siteOverview: {
-      summaryLine: `${headingText}. ${results.length} results.`,
-      inventoryLine: `${results.length} clickable result links.`,
+      summaryLine: `${headingText}. ${normalizedResults.length} results.`,
+      inventoryLine: `${normalizedResults.length} clickable result links ready to open inside Navi.`,
       spokenBriefing:
         code === 'am'
-          ? `ለ${query} ${results.length} ውጤቶች ተገኝተዋል።`
+          ? `ለ${query} ${normalizedResults.length} ውጤቶች ተገኝተዋል። ውጤቶችን ለመስማት "ውጤቶችን አንብብ" ወይም ለመክፈት "ውጤት 1 ክፈት" ይበሉ።`
           : code === 'om'
-          ? `${query}f bu'aawwan ${results.length} argamaniiru.`
-          : `Search results for ${query}. Found ${results.length} pages. Say open followed by a result title or number to open it.`,
+          ? `${query}f bu'aawwan ${normalizedResults.length} argamaniiru. Dhaggeeffachuuf "bu'aawwan dubbisi" ykn banuuf "bu'aa 1 bani" jedhi.`
+          : `Search results for ${query}. Found ${normalizedResults.length} websites. Say "read results" to hear titles, URLs, and descriptions, or say "open result 1" to browse inside Navi.`,
     },
     blocks,
     get speakableBlocks() {

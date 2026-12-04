@@ -138,6 +138,49 @@ export const platformBridge = {
     }
   },
 
+  async suggestSearch(query, lang = 'en') {
+    const q = (query || '').trim();
+    if (!q) return { ok: true, suggestions: [] };
+
+    if (this.isDesktopElectron && window.naviNative.suggestSearch) {
+      try {
+        return await window.naviNative.suggestSearch(q, lang);
+      } catch {
+        return { ok: false, suggestions: [] };
+      }
+    }
+
+    if (!this.isMobileCapacitor) {
+      try {
+        const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(lang)}`);
+        if (res.ok) return await res.json();
+      } catch {
+        // Fallback to Wikipedia OpenSearch
+      }
+    }
+
+    try {
+      const wikiHost = /[\u1200-\u137F]/.test(q) || lang === 'am'
+        ? 'am.wikipedia.org'
+        : lang === 'om'
+        ? 'om.wikipedia.org'
+        : 'en.wikipedia.org';
+      const wikiUrl = `https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(q)}&limit=6&namespace=0&format=json&origin=*`;
+      const res = await fetch(wikiUrl);
+      const data = await res.json();
+      return { ok: true, suggestions: Array.isArray(data?.[1]) ? data[1] : [] };
+    } catch {
+      return { ok: false, suggestions: [] };
+    }
+  },
+
+  onOpenUrlInNavi(callback) {
+    if (this.isDesktopElectron && window.naviNative.onOpenUrlInNavi) {
+      return window.naviNative.onOpenUrlInNavi(callback);
+    }
+    return () => {};
+  },
+
   async searchSocial(platform, query, lang = 'en') {
     if (this.isDesktopElectron) {
       return window.naviNative.searchSocial(platform, query, lang);
