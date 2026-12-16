@@ -67,11 +67,14 @@ const tts = new NaviTTSEngine({
     const tab = getActiveTab(state);
     const total = tab.page?.speakableBlocks?.length || 0;
     if (status === 'speaking') {
+      state.stickyStatus = '';
       state.statusText = t(lang, 'statusSpeaking', { current: idx + 1, total });
     } else if (status === 'paused') {
+      state.stickyStatus = '';
       state.statusText = t(lang, 'statusPaused', { current: idx + 1, total });
     } else {
-      state.statusText = t(lang, 'statusReadyBlocks', { total });
+      // Keep an error message (e.g. a file that failed to open) visible after it has been spoken
+      state.statusText = state.stickyStatus || t(lang, 'statusReadyBlocks', { total });
     }
     renderToolbar(state);
     renderReader(state);
@@ -566,6 +569,7 @@ async function explainSearchResultsWithAi(specificIndex = null) {
 }
 
 async function navigateTo(rawInput, { pushHistory = true, autoSpeak = null } = {}) {
+  state.stickyStatus = '';
   const tab = getActiveTab(state);
   const lang = normalizeAppLanguage(state.settings.language);
   closeOmnibox();
@@ -878,15 +882,26 @@ async function runSiteSearch(query) {
 }
 
 async function openLocalDocument() {
+  state.stickyStatus = '';
   state.statusText = 'Opening file picker for PDF book, PowerPoint, or exam...';
   renderToolbar(state);
-  const res = await platformBridge.openLocalFile();
-  if (!res?.ok) {
-    if (!res?.canceled && res?.error) {
-      state.statusText = `Could not open file: ${res.error}`;
-      renderToolbar(state);
-      tts.speakOneShot(state.statusText);
+  let res;
+  try {
+    res = await platformBridge.openLocalFile();
+  } catch (err) {
+    res = { ok: false, error: err?.message || 'Unable to open file.' };
+  }
+  if (!res?.ok || !res.page) {
+    const message = res?.canceled
+      ? 'File opening canceled.'
+      : `Could not open file: ${res?.error || 'unknown error'}`;
+    // Speak first: speakOneShot updates the status line, so set the message afterwards to keep it visible.
+    if (!res?.canceled) {
+      tts.speakOneShot(message);
+      state.stickyStatus = message;
     }
+    state.statusText = message;
+    renderToolbar(state);
     return;
   }
 
@@ -899,7 +914,7 @@ async function openLocalDocument() {
   tab.url = page.url;
   tab.title = page.title;
   tab.activeParagraphIndex = 0;
-  tab.summaryBullets = summarizePage(page);
+  tab.summaryBullets = summarizePage(page, normalizeAppLanguage(state.settings.language));
   tab.qaMessages = [];
   tab.examSession = {
     active: Boolean(page.exam),

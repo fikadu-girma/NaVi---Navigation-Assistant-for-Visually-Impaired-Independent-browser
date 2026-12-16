@@ -1,6 +1,6 @@
 import { extractPageFromDocument, stripTrackingParams } from '../../shared/extractor.js';
 import { extractExamFromDocument } from '../../shared/exam-engine.js';
-import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../../shared/document-reader.js';
+import { detectDocumentKind, parseDocumentBuffer } from '../../shared/document-reader.js';
 import { answerQuestion, explainSimply, extractKeyTerms, summarizePage } from '../../shared/ai-engine.js';
 
 const STORAGE_KEY = 'navi-browser-state-v1';
@@ -339,6 +339,7 @@ export const platformBridge = {
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = '.pdf,.pptx,.ppt,.txt,.md,.json,.html,.htm';
+      input.addEventListener('cancel', () => resolve({ ok: false, canceled: true }));
       input.onchange = async () => {
         const file = input.files?.[0];
         if (!file) {
@@ -347,28 +348,25 @@ export const platformBridge = {
         }
         try {
           const name = file.name;
-          const lower = name.toLowerCase();
           const buffer = await file.arrayBuffer();
-          let page;
-
-          if (lower.endsWith('.pdf')) {
-            const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+          const kind = detectDocumentKind(buffer, name);
+          let pdfjsLib = null;
+          if (kind === 'pdf') {
+            pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
             pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
               'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
               import.meta.url
             ).toString();
-            page = await parsePdfBuffer(buffer, name, pdfjsLib);
-          } else if (lower.endsWith('.pptx')) {
-            page = await parsePptxBuffer(buffer, name, (xml) => new DOMParser().parseFromString(xml, 'text/xml'));
-          } else if (lower.endsWith('.ppt')) {
-            page = parseLegacyPptBuffer(buffer, name);
-          } else {
-            const text = new TextDecoder('utf-8').decode(buffer);
-            page = parsePlainOrHtmlDocument(text, name, (html) => new DOMParser().parseFromString(html, 'text/html'));
           }
+          const page = await parseDocumentBuffer(buffer, name, {
+            pdfjsLib,
+            xmlParseFn: (xml) => new DOMParser().parseFromString(xml, 'text/xml'),
+            htmlParseFn: (html) => new DOMParser().parseFromString(html, 'text/html'),
+          });
 
           resolve({ ok: true, page });
         } catch (err) {
+          console.error('[Navi] Failed to open local file:', err);
           resolve({ ok: false, error: err.message || 'Unable to parse selected file.' });
         }
       };
