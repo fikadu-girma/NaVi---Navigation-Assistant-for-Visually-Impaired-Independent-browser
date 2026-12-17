@@ -29,7 +29,7 @@ import {
 } from '../shared/default-pages.js';
 import { getLanguageMeta, normalizeAppLanguage, SUPPORTED_LANGUAGES, t, TRANSLATIONS } from '../shared/i18n.js';
 import { DEFAULT_GEMINI_MODEL, handleExternalAI } from '../shared/external-ai.js';
-import { parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
+import { detectDocumentKind, parseDocumentBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
 import {
   extractExamFromDocument,
   extractExamFromText,
@@ -355,6 +355,19 @@ startxref
   assert.equal(pdfPage.pageCount, 1);
   assert.ok(pdfPage.speakableBlocks.some((b) => b.text.includes('Accessible PDF Book Chapter One Study Guide')));
   console.log('PASS: PDF book reader extracts pages and readable paragraphs via pdfjs-dist');
+  passed += 1;
+
+  // Regression: Electron/Node read files as Buffer, which pdf.js v6 rejects unless copied to a plain Uint8Array
+  const nodeBufferPdf = Buffer.from(minimalPdf, 'latin1');
+  const bufferPdfPage = await parseDocumentBuffer(nodeBufferPdf, 'StudyGuide.pdf', { pdfjsLib });
+  assert.equal(bufferPdfPage.documentType, 'pdf');
+  assert.ok(bufferPdfPage.speakableBlocks.some((b) => b.text.includes('Accessible PDF Book Chapter One Study Guide')));
+  assert.equal(nodeBufferPdf.byteLength, minimalPdf.length, 'original buffer must not be detached');
+  assert.equal(detectDocumentKind(nodeBufferPdf, 'renamed.txt'), 'pdf');
+  assert.equal(detectDocumentKind(Buffer.from([0x50, 0x4b, 0x03, 0x04]), 'deck.ppt'), 'pptx');
+  assert.equal(detectDocumentKind(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), 'old'), 'ppt');
+  assert.equal(detectDocumentKind(Buffer.from('hello'), 'notes.md'), 'text');
+  console.log('PASS: Local file opener accepts Node Buffers and detects PDF/PPTX/PPT by content');
   passed += 1;
 
   const plainDoc = parsePlainOrHtmlDocument('1. Capital of Ethiopia?\nA) Addis Ababa\nB) Nairobi\nAnswer: A', 'quiz.txt');

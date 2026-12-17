@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { parseLegacyPptBuffer, parsePdfBuffer, parsePlainOrHtmlDocument, parsePptxBuffer } from '../shared/document-reader.js';
+import { parseDocumentBuffer } from '../shared/document-reader.js';
 import { getExternalAiDefaults, handleExternalAI, loadEnvFile } from '../shared/external-ai.js';
 import { fetchAndExtractPage, getSearchSuggestions, searchSocialPlatform, searchWeb, submitOnlineExam } from '../shared/web-service.js';
 
@@ -213,22 +213,17 @@ app.whenReady().then(() => {
 
       const filePath = result.filePaths[0];
       const fileName = path.basename(filePath);
-      const ext = path.extname(filePath).toLowerCase();
       const buffer = await fs.readFile(filePath);
 
-      let page;
-      if (ext === '.pdf') {
-        page = await parsePdfBuffer(buffer, fileName, pdfjsLib);
-      } else if (ext === '.pptx') {
-        page = await parsePptxBuffer(buffer, fileName, (xml) => parseHTML(xml).document);
-      } else if (ext === '.ppt') {
-        page = parseLegacyPptBuffer(buffer, fileName);
-      } else {
-        page = parsePlainOrHtmlDocument(buffer.toString('utf-8'), fileName, (html) => parseHTML(html).document);
-      }
+      const page = await parseDocumentBuffer(buffer, fileName, {
+        pdfjsLib,
+        xmlParseFn: (xml) => parseHTML(xml).document,
+        htmlParseFn: (html) => parseHTML(html).document,
+      });
 
       return { ok: true, page, filePath };
     } catch (err) {
+      console.error('[Navi Desktop] Failed to open local file:', err);
       return { ok: false, error: err.message || 'Unable to open file.' };
     }
   });

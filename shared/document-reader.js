@@ -6,6 +6,57 @@ function cleanText(text) {
   return (text || '').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * Copy any binary input (ArrayBuffer, Node Buffer, typed array, DataView) into a plain Uint8Array.
+ */
+export function toPlainUint8Array(data) {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0));
+  if (ArrayBuffer.isView(data)) {
+    const copy = new Uint8Array(data.byteLength);
+    copy.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    return copy;
+  }
+  throw new Error('Unsupported file data: expected binary content.');
+}
+
+/**
+ * Identify a document by its leading bytes first (so renamed files still open), then by extension.
+ * Returns 'pdf' | 'pptx' | 'ppt' | 'text'.
+ */
+export function detectDocumentKind(data, fileName = '') {
+  const bytes = toPlainUint8Array(data).subarray(0, 1024);
+  const ascii = String.fromCharCode(...bytes.subarray(0, 1024));
+  if (ascii.includes('%PDF-')) return 'pdf';
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) return 'pptx';
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) return 'ppt';
+  const lower = String(fileName).toLowerCase();
+  if (lower.endsWith('.pdf')) return 'pdf';
+  if (lower.endsWith('.pptx')) return 'pptx';
+  if (lower.endsWith('.ppt')) return 'ppt';
+  return 'text';
+}
+
+/**
+ * Parse any supported local document into a Navi PageModel.
+ * The caller supplies environment-specific parsers (pdf.js build, XML/HTML DOM parsers).
+ */
+export async function parseDocumentBuffer(data, fileName, { pdfjsLib, xmlParseFn, htmlParseFn } = {}) {
+  const kind = detectDocumentKind(data, fileName);
+  if (kind === 'pdf') {
+    if (!pdfjsLib) throw new Error('PDF reader is not available in this environment.');
+    return parsePdfBuffer(data, fileName, pdfjsLib);
+  }
+  if (kind === 'pptx') {
+    if (/\.(docx|xlsx|zip)$/i.test(fileName)) {
+      throw new Error('Only PowerPoint (.pptx) files are supported among Office documents.');
+    }
+    return parsePptxBuffer(toPlainUint8Array(data), fileName, xmlParseFn);
+  }
+  if (kind === 'ppt') return parseLegacyPptBuffer(toPlainUint8Array(data), fileName);
+  const text = new TextDecoder('utf-8').decode(toPlainUint8Array(data));
+  return parsePlainOrHtmlDocument(text, fileName, htmlParseFn);
+}
+
 function buildOverview(title, docTypeLabel, sectionCount, blockCount, firstText, extraNote = '') {
   const lead = cleanText(firstText).split(/(?<=[.!?])\s+/)[0] || '';
   return {
@@ -28,6 +79,9 @@ export async function parsePptxBuffer(arrayBuffer, fileName, xmlParseFn) {
       const nb = Number(b.match(/slide(\d+)\.xml/i)?.[1] || 0);
       return na - nb;
     });
+  if (slidePaths.length === 0) {
+    throw new Error('No slides were found. This file is not a PowerPoint (.pptx) presentation or it is damaged.');
+  }
 
   const blocks = [];
   const headings = [];
@@ -82,7 +136,12 @@ export async function parsePptxBuffer(arrayBuffer, fileName, xmlParseFn) {
       }
     }
 
-    const slideTitle = paragraphs[0] ? `Slide ${slideNum}: ${paragraphs[0].slice(0, 90)}` : `Slide ${slideNum}`;
+    const firstLine = paragraphs[0] ? paragraphs[0].slice(0, 90) : '';
+    const slideTitle = !firstLine
+      ? `Slide ${slideNum}`
+      : /^slide\s*\d+\b/i.test(firstLine)
+      ? firstLine
+      : `Slide ${slideNum}: ${firstLine}`;
     const headingId = `heading-${headings.length + 1}`;
     headings.push({ id: headingId, level: 2, text: slideTitle, blockIndex: blocks.length });
     blocks.push({
@@ -204,14 +263,27 @@ export function parseLegacyPptBuffer(arrayBuffer, fileName) {
  * Parse a PDF book or exam paper using pdfjs-dist.
  */
 export async function parsePdfBuffer(arrayBuffer, fileName, pdfjsLib) {
-  const uint8 = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+  // pdf.js rejects Node Buffers (a Uint8Array subclass) and may detach the
+  // buffer it is given, so always hand it a fresh plain Uint8Array copy.
+  const uint8 = toPlainUint8Array(arrayBuffer);
   const loadingTask = pdfjsLib.getDocument({
     data: uint8,
     useWorkerFetch: false,
     isEvalSupported: false,
     verbosity: 0,
   });
-  const pdf = await loadingTask.promise;
+  let pdf;
+  try {
+    pdf = await loadingTask.promise;
+  } catch (err) {
+    if (err?.name === 'PasswordException') {
+      throw new Error('This PDF is password-protected. Remove the password and open it again.');
+    }
+    if (err?.name === 'InvalidPDFException') {
+      throw new Error('This file is not a valid PDF or it is damaged.');
+    }
+    throw err;
+  }
 
   const blocks = [];
   const headings = [];
@@ -282,17 +354,32 @@ export async function parsePdfBuffer(arrayBuffer, fileName, pdfjsLib) {
   }
 
   const title = fileName.replace(/\.pdf$/i, '');
+  if (!blocks.some((b) => b.type === 'paragraph')) {
+    blocks.push({
+      id: `block-${blocks.length + 1}`,
+      type: 'paragraph',
+      text: 'No readable text was found in this PDF. It is probably a scanned book made of page images, which needs OCR text recognition before Navi can read it aloud.',
+      sectionTitle: title,
+      links: [],
+    });
+  }
+  const numPages = pdf.numPages;
+  try {
+    await pdf.destroy();
+  } catch {
+    // ignore cleanup failures
+  }
   const speakableBlocks = blocks.filter((b) => b.type === 'paragraph');
   const detectedExam = extractExamFromText(title, allPageLines.join('\n'), `navi://document/${encodeURIComponent(fileName)}`);
 
   return {
     url: `navi://document/${encodeURIComponent(fileName)}`,
     title,
-    siteName: `PDF Book Reader • ${pdf.numPages} pages`,
-    byline: `${pdf.numPages} pages extracted • Say "Quiz me" to study or "Next heading" to jump pages`,
+    siteName: `PDF Book Reader • ${numPages} pages`,
+    byline: `${numPages} pages extracted • Say "Quiz me" to study or "Next heading" to jump pages`,
     isSecure: true,
     documentType: 'pdf',
-    pageCount: pdf.numPages,
+    pageCount: numPages,
     headings,
     landmarks: [{ role: 'main', label: 'PDF book content' }],
     images: [],
@@ -305,7 +392,7 @@ export async function parsePdfBuffer(arrayBuffer, fileName, pdfjsLib) {
     siteOverview: buildOverview(
       title,
       'PDF book',
-      pdf.numPages,
+      numPages,
       speakableBlocks.length,
       speakableBlocks[0]?.text || '',
       detectedExam ? `Exam detected with ${detectedExam.questions.length} questions.` : ''
